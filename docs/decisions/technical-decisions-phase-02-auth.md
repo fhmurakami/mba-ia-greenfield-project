@@ -240,6 +240,36 @@
 
 ---
 
+## TD-10: Channel Nickname Derivation, Sanitization & Collision Suffix
+
+**Context:** During registration (`SI-02.6`), `project-plan.md` specifies that a channel is automatically created using the email prefix, and `channels.nickname` has a `varchar(50)` unique constraint used as a URL slug. A technical rule is needed for allowed characters, handling prefixes that yield no valid characters, and resolving nickname collisions.
+
+**Options:**
+
+### Option A: `[a-z0-9_]` sanitization (46-char cap), `user_<8>` fallback, and `_<3>` random suffix on collision
+
+- Lowercases the email prefix, strips any character outside `[a-z0-9_]`, and truncates to 46 characters to reserve 4 characters for collision handling within `varchar(50)`. If sanitization produces an empty string, falls back to `user_` + 8 random `[a-z0-9]` characters (`crypto.randomInt`). On PostgreSQL unique constraint violation (`23505`), retries inside nested savepoints appending `_` + 3 random `[a-z0-9]` characters (up to 5 attempts).
+- **Pros:** Safe, URL-friendly handles with no ambiguous punctuation; deterministic-length reservation guarantees `nickname.length <= 50` even after collision suffixing; no extra pre-insert `SELECT` round-trip in the common non-colliding path; cryptographically uniform `randomInt` avoids predictable sequential enumeration (`alice_1`, `alice_2`).
+- **Cons:** Stripping dots/hyphens merges tokens (`alice.creator` -> `alicecreator`) instead of preserving separators; 3-character suffix space (`36^3 = 46,656`) relies on retry attempts under high collision density; nested savepoints add slight DB complexity on collision.
+
+### Option B: Preserve hyphens (`[a-z0-9_-]`) / normalize separators to `_` and sequential numeric suffix (`_1`, `_2`)
+
+- Replaces `.` and `-` with `_`, strips remaining invalid characters, and rejects registration (or requires a user-supplied handle) if the cleaned prefix is empty. Collisions query existing nicknames matching `prefix%` and append an incrementing integer (`_1`, `_2`, ...).
+- **Pros:** More readable handles for dotted emails (`alice_creator`); deterministic collision resolution without randomness; familiar numbering scheme.
+- **Cons:** Rejecting valid emails whose prefix lacks ASCII alphanumerics breaks registration UX; `LIKE 'prefix%'` + increment suffers from race conditions under concurrent signups unless serialized; exposes signup count for popular prefixes.
+
+### Option C: Always generate random handles (`user_<8-12 chars>`) or append longer UUID fragments
+
+- Ignores or minimally uses the email prefix and assigns a random handle (`user_<random>`) or appends an 8-character hex/UUID suffix to every channel at creation time.
+- **Pros:** Virtually eliminates collisions and retry logic; uniform handle format with no empty-prefix edge cases.
+- **Cons:** Poorer UX — contradicts `project-plan.md`'s expectation that the email prefix becomes the initial channel identity; longer, less memorable URL slugs even when no collision exists.
+
+**Recommendation:** **Option A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix)** — Balances clean URL slugs derived from the email prefix with guaranteed `varchar(50)` bounds, resilient registration for edge-case email prefixes, and race-safe collision handling via PostgreSQL unique constraints.
+
+**Decision:** A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix)
+
+---
+
 ## Decisions Summary
 
 | ID    | Decision                          | Recommendation                      | Choice                                  |
@@ -253,3 +283,4 @@
 | TD-07 | Error Response Standardization    | Custom Domain Exception Filter      | A (Custom Domain Exception Filter)      |
 | TD-08 | Rate Limiting Strategy            | @nestjs/throttler                   | A (@nestjs/throttler)                   |
 | TD-09 | Refresh Token Format              | Opaque (random bytes)               | A (JWT)                                 |
+| TD-10 | Channel Nickname & Collision Suffix | Option A (`[a-z0-9_]`, `user_<8>`, `_<3>`) | A (`[a-z0-9_]`, `user_<8>`, `_<3>`) |
