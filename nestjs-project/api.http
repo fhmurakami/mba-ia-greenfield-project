@@ -1,0 +1,104 @@
+@baseUrl = http://localhost:3000
+@mailpitUrl = http://localhost:8025
+
+@email = creator@example.com
+@password = StrongPassword123
+@newPassword = NewStrongPassword456
+
+# Cole aqui os tokens opacos extraidos do e-mail no Mailpit (via requests abaixo ou http://localhost:8025)
+@confirmationToken = PASTE_CONFIRMATION_TOKEN_HERE
+@resetToken = PASTE_RESET_TOKEN_HERE
+
+### 0. Health / Root (Public)
+GET {{baseUrl}}/
+
+### 1. Cadastro de Usuario + Criacao Automatica de Canal
+# @name register
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### 1b. Listar E-mails no Mailpit (pega o ID da mensagem mais recente)
+# @name mailpitMessages
+GET {{mailpitUrl}}/api/v1/messages
+
+### 1c. Ler Ultimo E-mail no Mailpit (copie o token de /auth/confirm-email?token=... para @confirmationToken)
+# @name mailpitLatestMessage
+GET {{mailpitUrl}}/api/v1/message/{{mailpitMessages.response.body.$.messages[0].ID}}
+
+### 2a. Reenviar E-mail de Confirmacao (opcional)
+POST {{baseUrl}}/auth/resend-confirmation
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+### 2b. Confirmar E-mail (204 No Content)
+POST {{baseUrl}}/auth/confirm-email
+Content-Type: application/json
+
+{
+  "token": "{{confirmationToken}}"
+}
+
+### 3. Login (captura access_token e refresh_token)
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### 4. Refresh Token Rotation (reusa refresh_token capturado de login e captura o novo par)
+# @name refresh
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refresh_token": "{{login.response.body.$.refresh_token}}"
+}
+
+### 5. Logout (reusa access_token capturado de refresh; use login.response.body.$.access_token se pular o passo 4)
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{refresh.response.body.$.access_token}}
+
+### 6a. Solicitar Recuperacao de Senha (204 No Content)
+POST {{baseUrl}}/auth/forgot-password
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+### 6b. Listar E-mails no Mailpit para Reset de Senha
+# @name mailpitResetMessages
+GET {{mailpitUrl}}/api/v1/messages
+
+### 6c. Ler Ultimo E-mail de Reset no Mailpit (copie o token de /auth/reset-password?token=... para @resetToken)
+GET {{mailpitUrl}}/api/v1/message/{{mailpitResetMessages.response.body.$.messages[0].ID}}
+
+### 6d. Redefinir Senha (204 No Content; revoga todas as sessoes ativas)
+POST {{baseUrl}}/auth/reset-password
+Content-Type: application/json
+
+{
+  "token": "{{resetToken}}",
+  "new_password": "{{newPassword}}"
+}
+
+### 6e. Login com a Nova Senha
+# @name loginAfterReset
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{newPassword}}"
+}
