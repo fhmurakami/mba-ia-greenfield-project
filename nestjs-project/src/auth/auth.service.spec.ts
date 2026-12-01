@@ -58,6 +58,7 @@ describe('AuthService (unit)', () => {
       UsersService,
       | 'existsByEmail'
       | 'createUserWithChannel'
+      | 'deleteById'
       | 'findByEmail'
       | 'findById'
       | 'markEmailConfirmed'
@@ -71,7 +72,7 @@ describe('AuthService (unit)', () => {
     Pick<Repository<RefreshToken>, 'create' | 'save' | 'findOne' | 'update'>
   >;
   let verificationTokenRepository: jest.Mocked<
-    Pick<Repository<VerificationToken>, 'create' | 'findOne'>
+    Pick<Repository<VerificationToken>, 'create' | 'save' | 'findOne'>
   >;
   let entityManager: jest.Mocked<Pick<EntityManager, 'save' | 'update'>>;
   let dataSource: jest.Mocked<Pick<DataSource, 'transaction'>>;
@@ -81,6 +82,7 @@ describe('AuthService (unit)', () => {
     usersService = {
       existsByEmail: jest.fn(),
       createUserWithChannel: jest.fn(),
+      deleteById: jest.fn(),
       findByEmail: jest.fn(),
       findById: jest.fn(),
       markEmailConfirmed: jest.fn(),
@@ -98,6 +100,7 @@ describe('AuthService (unit)', () => {
     };
     verificationTokenRepository = {
       create: jest.fn(),
+      save: jest.fn(),
       findOne: jest.fn(),
     };
     entityManager = {
@@ -157,6 +160,7 @@ describe('AuthService (unit)', () => {
   beforeEach(() => {
     usersService.existsByEmail.mockReset();
     usersService.createUserWithChannel.mockReset();
+    usersService.deleteById.mockReset();
     usersService.findByEmail.mockReset();
     usersService.findById.mockReset();
     usersService.markEmailConfirmed.mockReset();
@@ -168,11 +172,13 @@ describe('AuthService (unit)', () => {
     refreshTokenRepository.findOne.mockReset();
     refreshTokenRepository.update.mockReset();
     verificationTokenRepository.create.mockReset();
+    verificationTokenRepository.save.mockReset();
     verificationTokenRepository.findOne.mockReset();
     entityManager.save.mockReset();
     entityManager.update.mockReset();
     dataSource.transaction.mockReset();
 
+    usersService.deleteById.mockResolvedValue(undefined);
     usersService.markEmailConfirmed.mockResolvedValue(undefined);
     usersService.updatePassword.mockResolvedValue(undefined);
 
@@ -189,6 +195,9 @@ describe('AuthService (unit)', () => {
     } satisfies UpdateResult);
     verificationTokenRepository.create.mockImplementation((entityLike) =>
       Object.assign(new VerificationToken(), entityLike),
+    );
+    verificationTokenRepository.save.mockImplementation((entity) =>
+      Promise.resolve(Object.assign(new VerificationToken(), entity)),
     );
     entityManager.save.mockImplementation(
       (targetOrEntity: unknown, entity?: unknown) =>
@@ -271,7 +280,6 @@ describe('AuthService (unit)', () => {
       expect(usersService.createUserWithChannel).toHaveBeenCalledWith(
         'alice@example.com',
         expect.any(String),
-        entityManager,
       );
       expect(mailService.sendConfirmationEmail).toHaveBeenCalledWith(
         'alice@example.com',
@@ -284,7 +292,7 @@ describe('AuthService (unit)', () => {
       });
     });
 
-    it('should hash password with Argon2 and pass EntityManager to createUserWithChannel inside transaction', async () => {
+    it('should hash password with Argon2 and call createUserWithChannel without EntityManager', async () => {
       setupValidRegistrationMocks();
 
       await authService.register({
@@ -292,17 +300,16 @@ describe('AuthService (unit)', () => {
         password: 'StrongPassword123',
       });
 
-      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(dataSource.transaction).not.toHaveBeenCalled();
       expect(usersService.createUserWithChannel).toHaveBeenCalledTimes(1);
-      const [passedEmail, passedHash, passedManager] =
+      const [passedEmail, passedHash] =
         usersService.createUserWithChannel.mock.calls[0];
       expect(passedEmail).toBe('alice@example.com');
       expect(passedHash).not.toBe('StrongPassword123');
       expect(await argon2.verify(passedHash, 'StrongPassword123')).toBe(true);
-      expect(passedManager).toBe(entityManager);
     });
 
-    it('should create and save SHA-256 confirmation token in transaction and send email afterwards', async () => {
+    it('should create and save SHA-256 confirmation token via repository and send email afterwards', async () => {
       setupValidRegistrationMocks();
       const fixedNow = new Date('2026-11-27T12:00:00.000Z').getTime();
       jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
@@ -328,12 +335,10 @@ describe('AuthService (unit)', () => {
       }
       const createdToken = createResult.value;
 
-      expect(entityManager.save).toHaveBeenCalledTimes(1);
-      expect(entityManager.save).toHaveBeenCalledWith(
-        VerificationToken,
+      expect(verificationTokenRepository.save).toHaveBeenCalledTimes(1);
+      expect(verificationTokenRepository.save).toHaveBeenCalledWith(
         createdToken,
       );
-      expect(entityManager.save.mock.calls[0][1]).toBe(createdToken);
 
       const expectedHash = createHash('sha256').update(rawToken).digest('hex');
       expect(createdToken.token_hash).toBe(expectedHash);
@@ -402,7 +407,7 @@ describe('AuthService (unit)', () => {
       expect(mailService.sendConfirmationEmail).not.toHaveBeenCalled();
     });
 
-    it('should propagate error when saving verification token fails and not send confirmation email', async () => {
+    it('should compensate by deleting user when saving verification token fails and not send confirmation email', async () => {
       usersService.existsByEmail.mockResolvedValueOnce(false);
       usersService.createUserWithChannel.mockResolvedValueOnce(
         Object.assign(new User(), {
@@ -416,7 +421,7 @@ describe('AuthService (unit)', () => {
         }),
       );
       const tokenSaveError = new Error('Token persistence failed');
-      entityManager.save.mockRejectedValueOnce(tokenSaveError);
+      verificationTokenRepository.save.mockRejectedValueOnce(tokenSaveError);
 
       await expect(
         authService.register({
@@ -425,6 +430,8 @@ describe('AuthService (unit)', () => {
         }),
       ).rejects.toBe(tokenSaveError);
 
+      expect(usersService.deleteById).toHaveBeenCalledTimes(1);
+      expect(usersService.deleteById).toHaveBeenCalledWith('user-uuid-1');
       expect(mailService.sendConfirmationEmail).not.toHaveBeenCalled();
     });
   });

@@ -6,6 +6,6 @@ import { Channel } from './entities/channel.entity';
 @Module({
   imports: [TypeOrmModule.forFeature([Channel])],
   providers: [ChannelsService],
-  exports: [TypeOrmModule, ChannelsService],
+  exports: [ChannelsService],
 })
 export class ChannelsModule {}

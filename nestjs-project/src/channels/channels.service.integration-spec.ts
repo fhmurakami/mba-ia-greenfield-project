@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken, TypeOrmModule } from '@nestjs/typeorm';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import {
   clearTestTables,
@@ -28,7 +28,7 @@ describe('ChannelsService (integration)', () => {
     channelsService = moduleRef.get(ChannelsService);
     dataSource = moduleRef.get(DataSource);
     userRepository = dataSource.getRepository(User);
-    channelRepository = moduleRef.get(getRepositoryToken(Channel));
+    channelRepository = dataSource.getRepository(Channel);
   });
 
   afterAll(async () => {
@@ -45,7 +45,7 @@ describe('ChannelsService (integration)', () => {
     jest.restoreAllMocks();
   });
 
-  describe('createForUser', () => {
+  describe('createChannel', () => {
     it('should persist channel with sanitized nickname and null description', async () => {
       const user = await userRepository.save(
         userRepository.create({
@@ -54,9 +54,9 @@ describe('ChannelsService (integration)', () => {
         }),
       );
 
-      const channel = await channelsService.createForUser(
+      const channel = await channelsService.createChannel(
         user.id,
-        'Alice.Smith+dev',
+        'Alice.Smith+dev@example.com',
       );
 
       expect(channel.id).toBeDefined();
@@ -84,21 +84,21 @@ describe('ChannelsService (integration)', () => {
         }),
       );
 
-      await channelsService.createForUser(firstUser.id, 'alice');
+      await channelsService.createChannel(firstUser.id, 'alice@one.com');
 
-      const createSpy = jest.spyOn(channelRepository, 'create');
-      const secondChannel = await channelsService.createForUser(
+      const saveSpy = jest.spyOn(Repository.prototype, 'save');
+      const secondChannel = await channelsService.createChannel(
         secondUser.id,
-        'alice',
+        'alice@two.com',
       );
 
-      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
       expect(secondChannel.nickname).toMatch(/^alice_[a-z0-9]{3}$/);
       expect(secondChannel.name).toBe(secondChannel.nickname);
       expect(await channelRepository.count()).toBe(2);
     });
 
-    it('should recover from concurrent 23505 nickname violation inside savepoint without aborting outer transaction', async () => {
+    it('should recover from concurrent 23505 nickname violation inside savepoint without aborting transaction', async () => {
       const firstUser = await userRepository.save(
         userRepository.create({
           email: 'race1@example.com',
@@ -112,47 +112,39 @@ describe('ChannelsService (integration)', () => {
         }),
       );
 
-      await channelsService.createForUser(firstUser.id, 'racer');
+      await channelsService.createChannel(firstUser.id, 'racer@one.com');
 
-      const secondChannel = await dataSource.transaction(async (manager) => {
-        const txChannelRepo = manager.getRepository(Channel);
-        jest.spyOn(txChannelRepo, 'existsBy').mockResolvedValueOnce(false);
-
-        return channelsService.createForUser(secondUser.id, 'racer', manager);
-      });
+      jest.spyOn(Repository.prototype, 'existsBy').mockResolvedValueOnce(false);
+      const secondChannel = await channelsService.createChannel(
+        secondUser.id,
+        'racer@two.com',
+      );
 
       expect(secondChannel.nickname).toMatch(/^racer_[a-z0-9]{3}$/);
       expect(await channelRepository.count()).toBe(2);
     });
 
-    it('should roll back outer user transaction when channel creation exhausts max retries', async () => {
+    it('should roll back channel transaction when max retries are exhausted', async () => {
       const existingUser = await userRepository.save(
         userRepository.create({
           email: 'taken@example.com',
           password: 'hashed-1',
         }),
       );
-      await channelsService.createForUser(existingUser.id, 'taken');
+      const secondUser = await userRepository.save(
+        userRepository.create({
+          email: 'taken2@example.com',
+          password: 'hashed-2',
+        }),
+      );
+      await channelsService.createChannel(existingUser.id, 'taken@one.com');
+
+      jest.spyOn(Repository.prototype, 'existsBy').mockResolvedValue(true);
 
       await expect(
-        dataSource.transaction(async (manager) => {
-          const newUser = await manager.save(
-            User,
-            userRepository.create({
-              email: 'rollback@example.com',
-              password: 'hashed-2',
-            }),
-          );
-          const txChannelRepo = manager.getRepository(Channel);
-          jest.spyOn(txChannelRepo, 'existsBy').mockResolvedValue(true);
-
-          await channelsService.createForUser(newUser.id, 'taken', manager);
-        }),
+        channelsService.createChannel(secondUser.id, 'taken@two.com'),
       ).rejects.toThrow('Failed to create channel after maximum retries');
 
-      expect(
-        await userRepository.findOneBy({ email: 'rollback@example.com' }),
-      ).toBeNull();
       expect(await channelRepository.count()).toBe(1);
     });
   });

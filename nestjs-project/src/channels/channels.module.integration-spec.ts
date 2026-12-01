@@ -25,15 +25,21 @@ describe('ChannelsModule (integration)', () => {
     }
   });
 
-  it('should compile independently without importing UsersModule and export ChannelsService and Channel repository', () => {
+  it('should compile independently without importing UsersModule and export only ChannelsService', () => {
     expect(moduleRef).toBeDefined();
 
     const channelsService = moduleRef.get(ChannelsService);
-    const channelRepo = moduleRef.get<Repository<Channel>>(
-      getRepositoryToken(Channel),
-    );
+    const exportedProviders = Reflect.getMetadata(
+      'exports',
+      ChannelsModule,
+    ) as unknown[];
 
     expect(channelsService).toBeDefined();
-    expect(channelRepo).toBeDefined();
+    expect(exportedProviders).toEqual([ChannelsService]);
+    expect(() =>
+      moduleRef
+        .select(ChannelsModule)
+        .get<Repository<Channel>>(getRepositoryToken(Channel)),
+    ).not.toThrow();
   });
 });

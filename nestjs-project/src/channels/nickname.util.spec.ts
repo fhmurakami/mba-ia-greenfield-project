@@ -1,6 +1,23 @@
-import { appendRandomSuffix, sanitizeNickname } from './nickname.util';
+import {
+  appendRandomSuffix,
+  extractEmailPrefix,
+  sanitizeNickname,
+} from './nickname.util';
 
 describe('nickname.util', () => {
+  describe('extractEmailPrefix', () => {
+    it('should extract the local-part before @ and trim surrounding whitespace', () => {
+      expect(extractEmailPrefix('  Alice.Smith+dev@example.com  ')).toBe(
+        'Alice.Smith+dev',
+      );
+    });
+
+    it('should return empty string when email starts with @ or is empty', () => {
+      expect(extractEmailPrefix('@example.com')).toBe('');
+      expect(extractEmailPrefix('   ')).toBe('');
+    });
+  });
+
   describe('sanitizeNickname', () => {
     it('should lowercase and strip characters outside [a-z0-9_]', () => {
       expect(sanitizeNickname('Alice.Bob+Tag-99!')).toBe('alicebobtag99');

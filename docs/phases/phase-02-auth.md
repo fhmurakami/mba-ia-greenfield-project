@@ -396,47 +396,53 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 
 ### SI-02.14 — Extract ChannelsModule and ChannelsService
 
-**Description:** Decouple the `Channel` domain from `UsersModule` into an independent `ChannelsModule` with its own entity directory, nickname utility, and `ChannelsService` layer. `UsersService` delegates channel creation to `ChannelsService` inside the user registration transaction.
+**Description:** Decouple the `Channel` domain from `UsersModule` into an encapsulated `ChannelsModule` that has complete, autonomous control over the `Channel` entity, `Repository<Channel>`, its own transaction lifecycle, nickname derivation/sanitization rules, and channel creation. `UsersModule` imports `ChannelsModule` solely to call `ChannelsService.createChannel(userId, email)` — without passing `EntityManager`, accessing `Repository<Channel>`, or deriving nicknames.
 
 **Technical actions:**
 
-- Move `Channel` entity to `src/channels/entities/channel.entity.ts` and nickname helpers to `src/channels/nickname.util.ts` (along with their existing specs `src/channels/entities/channel.entity.integration-spec.ts` and `src/channels/nickname.util.spec.ts`), updating imports across `User`, `UsersModule`, `UsersService`, `AuthService`, and test suites
-- Create `src/channels/channels.module.ts` importing `TypeOrmModule.forFeature([Channel])`, providing `ChannelsService`, and exporting `ChannelsService` and `TypeOrmModule`
-- Create `src/channels/channels.service.ts` injecting `Repository<Channel>` with `createForUser(userId: string, emailPrefix: string, manager?: EntityManager): Promise<Channel>` that derives the nickname via `sanitizeNickname(emailPrefix)` and persists the channel (`name = nickname`, `description = null`, `user_id = userId`) using the provided `EntityManager` when running inside an outer transaction
-- Register `ChannelsModule` in `AppModule` imports and import `ChannelsModule` in `UsersModule`, narrowing `UsersModule` to `TypeOrmModule.forFeature([User])` only
-- Refactor `UsersService` (`src/users/users.service.ts`) to inject `ChannelsService` instead of `Repository<Channel>` and delegate channel creation inside `createUserWithChannel`'s `dataSource.transaction()` by passing the active `EntityManager` to `channelsService.createForUser(savedUser.id, emailPrefix, txManager)`
+- Keep `Channel` entity (`src/channels/entities/channel.entity.ts`) and nickname helpers (`src/channels/nickname.util.ts`) inside `src/channels/`, adding `extractEmailPrefix(email)` so all email-to-nickname derivation lives strictly within the `channels` domain
+- Update `src/channels/channels.module.ts` to import `TypeOrmModule.forFeature([Channel])`, provide `ChannelsService`, and export **only `[ChannelsService]`** (do **not** export `TypeOrmModule`), keeping `Repository<Channel>` private to `ChannelsModule` while `ChannelsModule` remains registered in `AppModule`
+- Refactor `ChannelsService` (`src/channels/channels.service.ts`) to expose `createChannel(userId: string, email: string): Promise<Channel>` with **no `EntityManager` parameter**: it owns its own transaction (`this.channelRepository.manager.transaction(...)`), extracts and sanitizes the nickname from `email`, executes proactive `existsBy` pre-checks via `txManager.getRepository(Channel)`, persists inside a nested savepoint (`txManager.transaction`) via `subManager.getRepository(Channel)` (`create` + `save`), and retries on `23505` `(nickname)=` race conditions up to 5 times (preserving `SI-02.15`)
+- Refactor `UsersService` (`src/users/users.service.ts`) to remove `DataSource`, remove `manager?: EntityManager` from `createUserWithChannel(email, hashedPassword)`, remove `emailPrefix` splitting, save `User` via `this.userRepository.save(...)` (committing the `users` row before calling `ChannelsService` so `channels.user_id` FK is visible on `ChannelsService`'s connection), delegate to `this.channelsService.createChannel(savedUser.id, normalizedEmail)`, compensate by calling `this.userRepository.delete(savedUser.id)` if channel creation fails, and expose `deleteById(id: string): Promise<void>`; update `AuthService.register` (`src/auth/auth.service.ts`) to call `usersService.createUserWithChannel(normalizedEmail, hashedPassword)` outside `dataSource.transaction()`, persist the confirmation `VerificationToken` via `verificationTokenRepository.save(...)`, and compensate via `usersService.deleteById(user.id)` (cascading to `channels` via `ON DELETE CASCADE`) if token persistence fails
+- Update all correlated tests so nothing breaks on reimplementation: assert `ChannelsModule` exports only `ChannelsService` (not `TypeOrmModule`) in `channels.module.integration-spec.ts` and `users.module.integration-spec.ts`; update `channels.service.spec.ts` and `channels.service.integration-spec.ts` for `createChannel(userId, email)` (no `EntityManager`, full emails, `dataSource.getRepository(Channel)`, `Repository.prototype.save` / `existsBy` spies); update `users.service.spec.ts` and `users.service.integration-spec.ts` for repository-based save + compensating delete + `deleteById` + `dataSource.getRepository(Channel)`; update `auth.service.spec.ts` and verify `auth.service.integration-spec.ts` for non-transactional `createUserWithChannel` + compensating `usersService.deleteById` when token save fails
 
 **Tests:**
 
-| File                                                        | Layer       | Verifies                                                                                                           |
-| ----------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
-| `src/channels/channels.module.integration-spec.ts`          | Integration | `ChannelsModule` compiles with `TypeOrmModule.forFeature([Channel])` and exports `ChannelsService`                 |
-| `src/channels/entities/channel.entity.integration-spec.ts`  | Integration | Relocated `Channel` entity unique nickname constraint, max length, nullable description, and `User` relation       |
-| `src/channels/nickname.util.spec.ts`                        | Unit        | Relocated `sanitizeNickname` and `appendRandomSuffix` sanitization, fallback, truncation, and suffix rules         |
-| `src/users/users.service.spec.ts`                           | Unit        | `UsersService.createUserWithChannel` delegates to `ChannelsService.createForUser` passing transactional manager    |
-| `src/users/users.service.integration-spec.ts`               | Integration | Atomic user + channel creation through `UsersService` → `ChannelsService`, rolling back user if channel fails      |
+| File                                                | Layer       | Verifies                                                                                                                                                                     |
+| --------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/channels/channels.module.integration-spec.ts`  | Integration | `ChannelsModule` compiles independently without `UsersModule`, exports `ChannelsService`, and does not export `TypeOrmModule` / `Repository<Channel>`                        |
+| `src/channels/nickname.util.spec.ts`                | Unit        | `extractEmailPrefix`, `sanitizeNickname`, and `appendRandomSuffix` rules                                                                                                     |
+| `src/channels/channels.service.spec.ts`             | Unit        | `createChannel(userId, email)` manages its own transaction, derives nickname from email, pre-checks `existsBy`, retries `23505` in savepoint, rethrows other errors, bounds retries |
+| `src/channels/channels.service.integration-spec.ts` | Integration | Real PostgreSQL: `createChannel(userId, email)` persists channel, resolves pre-existing collision in a single `save`, recovers from concurrent `23505` inside savepoint, verifies via `dataSource.getRepository(Channel)` |
+| `src/users/users.module.integration-spec.ts`        | Integration | `UsersModule` compiles with `TypeOrmModule.forFeature([User])` + `ChannelsModule`, exports `UsersService` and `User` repo, and does not expose `Repository<Channel>`         |
+| `src/users/users.service.spec.ts`                   | Unit        | `createUserWithChannel` saves user, calls `channelsService.createChannel(userId, normalizedEmail)` without `EntityManager`, deletes user on channel failure; `deleteById` delegates to `userRepository.delete` |
+| `src/users/users.service.integration-spec.ts`       | Integration | Creates user + channel via `UsersService` → `ChannelsService`, compensates by deleting user on channel failure, verifies `deleteById` cascades to channel, inspects `channels` via `dataSource.getRepository(Channel)` |
+| `src/auth/auth.service.spec.ts`                     | Unit        | `register` calls `usersService.createUserWithChannel(normalizedEmail, hash)` without `EntityManager`, saves verification token via repository, calls `usersService.deleteById` if token save fails |
+| `src/auth/auth.service.integration-spec.ts`         | Integration | `register` persists user, channel, and verification token; deletes user and cascades channel if token save fails (0 users, 0 channels, 0 tokens, 0 emails)                   |
 
 **Dependencies:** SI-02.6
 
 **Acceptance criteria:**
 
-- `ChannelsModule` compiles independently without importing `UsersModule` and exports `ChannelsService`
-- `UsersModule` registers only `User` in `TypeOrmModule.forFeature` and delegates channel persistence exclusively through `ChannelsService`
-- Creating a user with channel remains atomic — if channel creation fails, no user row is persisted in PostgreSQL
-- `POST /auth/register` continues to create the user and linked channel with identical HTTP response and persistence behavior
+- `ChannelsModule` compiles independently without importing `UsersModule`, exports `ChannelsService`, and does not export `TypeOrmModule` or `Repository<Channel>` to consuming modules
+- `UsersModule` registers only `User` in `TypeOrmModule.forFeature`, accesses channels exclusively via `ChannelsService`, and cannot inject `Repository<Channel>`
+- `ChannelsService.createChannel(userId, email)` receives no `EntityManager` and autonomously controls nickname derivation from `email`, repository access, transaction lifecycle, collision pre-check, and savepoint retry
+- `UsersService.createUserWithChannel` contains no `DataSource`, no `EntityManager` forwarding, no channel repository access, and no email-prefix/nickname logic — compensating by deleting the persisted user if `ChannelsService.createChannel` fails so no orphaned user remains
+- If verification token persistence fails during `POST /auth/register`, the created user and cascaded channel are cleaned up so no orphaned records remain and no confirmation email is sent
+- `POST /auth/register` continues to create the user and linked channel with identical HTTP response and persistence behavior, and all unit, integration, and E2E suites pass
 
 ---
 
 ### SI-02.15 — Proactive Nickname Collision Pre-Check with Race-Condition Retry in ChannelsService
 
-**Description:** Update `ChannelsService.createForUser` to proactively check nickname availability before inserting (avoiding avoidable PostgreSQL unique-constraint violations), while preserving savepoint-based retries on `23505` unique violations to safely handle concurrent race conditions (per updated TD-10).
+**Description:** Update `ChannelsService.createChannel` to proactively check nickname availability before inserting (avoiding avoidable PostgreSQL unique-constraint violations), while preserving savepoint-based retries on `23505` unique violations to safely handle concurrent race conditions (per updated TD-10).
 
 **Technical actions:**
 
-- Implement a candidate nickname resolution loop in `ChannelsService.createForUser` that checks existence via `existsBy({ nickname: candidateNickname })` (using `txManager.getRepository(Channel)` when `manager` is provided, or `channelRepository` otherwise) before attempting `INSERT`, generating `appendRandomSuffix(baseNickname)` whenever the candidate already exists
-- Wrap the `INSERT` step in a nested savepoint (`txManager.transaction(...)` when running inside an outer transaction) that catches PostgreSQL `23505` unique-constraint violations on `(nickname)=` caused by concurrent signups and retries with a newly generated `appendRandomSuffix(baseNickname)`
-- Bound total collision retries (base attempt + up to 5 retries across pre-check and `23505` fallback) and throw an error if a unique nickname cannot be persisted within the limit so the outer transaction rolls back cleanly
-- Keep `UsersService.createUserWithChannel` free of nickname sanitization, collision checks, and `23505` nickname error handling (retaining only user `23505` `(email)=` → `EmailAlreadyExistsException` translation)
+- Implement a candidate nickname resolution loop inside `ChannelsService.createChannel(userId, email)`'s own transaction (`this.channelRepository.manager.transaction`) that checks existence via `txManager.getRepository(Channel).existsBy({ nickname: candidateNickname })` before attempting `INSERT`, generating `appendRandomSuffix(baseNickname)` whenever the candidate already exists
+- Wrap the `INSERT` step in a nested savepoint (`txManager.transaction(...)`) using `subManager.getRepository(Channel)` (`create` + `save`) that catches PostgreSQL `23505` unique-constraint violations on `(nickname)=` caused by concurrent signups and retries with a newly generated `appendRandomSuffix(baseNickname)`
+- Bound total collision retries (base attempt + up to 5 retries across pre-check and `23505` fallback) and throw an error if a unique nickname cannot be persisted within the limit so `ChannelsService`'s transaction rolls back and `UsersService` deletes the orphaned user
+- Keep `UsersService.createUserWithChannel` free of email-prefix extraction, nickname sanitization, collision checks, and `23505` nickname error handling (retaining only user `23505` `(email)=` → `EmailAlreadyExistsException` translation and compensating user deletion on channel failure)
 
 **Tests:**
 
@@ -444,16 +450,16 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 | --------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `src/channels/channels.service.spec.ts`             | Unit        | Pre-checks existing nickname via `existsBy` before `save`, retries on `23505` race condition, rethrows non-nickname errors, max retries |
 | `src/channels/channels.service.integration-spec.ts` | Integration | Real PostgreSQL: persists sanitized nickname, resolves pre-existing collision without triggering `23505`, recovers from concurrent `23505` inside savepoint |
-| `src/users/users.service.integration-spec.ts`       | Integration | Atomic user + channel creation handles colliding email prefixes via `ChannelsService` and rolls back user on channel failure       |
+| `src/users/users.service.integration-spec.ts`       | Integration | User + channel creation handles colliding email prefixes via `ChannelsService` and deletes orphaned user on channel failure         |
 
 **Dependencies:** SI-02.14
 
 **Acceptance criteria:**
 
 - When a derived nickname already exists in `channels`, creating a channel picks an available suffixed nickname (`<base>_<3 chars>`) before executing `INSERT`, without triggering a unique-constraint error
-- When concurrent creations race past the pre-check and `INSERT` fails with a PostgreSQL `23505` violation on `nickname`, `ChannelsService` retries inside a savepoint and persists a unique suffixed nickname without aborting the outer user transaction
-- Non-nickname database errors during channel creation propagate immediately and roll back the outer user transaction so no orphaned user row is persisted
-- Exhausting the maximum retry limit fails channel creation and rolls back the outer user transaction
+- When concurrent creations race past the pre-check and `INSERT` fails with a PostgreSQL `23505` violation on `nickname`, `ChannelsService` retries inside a savepoint and persists a unique suffixed nickname without aborting its transaction
+- Non-nickname database errors during channel creation propagate immediately and `UsersService` deletes the created user so no orphaned user row remains persisted
+- Exhausting the maximum retry limit fails channel creation and `UsersService` deletes the created user so no orphaned user row remains persisted
 
 ---
 
@@ -831,7 +837,7 @@ Linearized implementation order: SI-02.1 → SI-02.2, SI-02.3, SI-02.5 (parallel
 - [x] Global ValidationPipe with whitelist and transform
 - [x] Mailpit service in Docker Compose for local email testing
 - [x] Email templates (confirmation, password reset) via Handlebars
-- [x] Independent `ChannelsModule` and `ChannelsService` decoupled from `UsersModule` (`SI-02.14`)
+- [x] Encapsulated `ChannelsModule` and `ChannelsService` decoupled from `UsersModule` — exclusive `Channel` repository and nickname ownership (`SI-02.14`)
 - [x] Proactive nickname availability pre-check with savepoint retry fallback on `23505` race conditions (`SI-02.15`)
 - [x] Automated TypeORM migration up/down/up integration test in an isolated temporary database (`SI-02.16`)
 - [x] Email confirmation exposed via `GET /auth/confirm-email?token=<token>` matching the confirmation email link (`SI-02.17`)

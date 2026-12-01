@@ -55,25 +55,23 @@ export class AuthService {
     }
 
     const hashedPassword = await argon2.hash(dto.password);
-
-    const { user, rawToken } = await this.dataSource.transaction(
-      async (manager) => {
-        const createdUser = await this.usersService.createUserWithChannel(
-          normalizedEmail,
-          hashedPassword,
-          manager,
-        );
-
-        const token = await this.createVerificationToken(
-          manager,
-          createdUser.id,
-          VerificationTokenType.EMAIL_CONFIRMATION,
-          this.auth.confirmationTokenExpirationHours,
-        );
-
-        return { user: createdUser, rawToken: token };
-      },
+    const user = await this.usersService.createUserWithChannel(
+      normalizedEmail,
+      hashedPassword,
     );
+
+    let rawToken: string;
+    try {
+      rawToken = await this.createVerificationToken(
+        undefined,
+        user.id,
+        VerificationTokenType.EMAIL_CONFIRMATION,
+        this.auth.confirmationTokenExpirationHours,
+      );
+    } catch (error: unknown) {
+      await this.usersService.deleteById(user.id);
+      throw error;
+    }
 
     await this.mailService.sendConfirmationEmail(
       user.email,
@@ -513,7 +511,7 @@ export class AuthService {
   }
 
   private async createVerificationToken(
-    manager: EntityManager,
+    manager: EntityManager | undefined,
     userId: string,
     type: VerificationTokenType,
     expirationHours: number,
@@ -530,7 +528,11 @@ export class AuthService {
       expires_at: expiresAt,
       used_at: null,
     });
-    await manager.save(VerificationToken, verificationToken);
+    if (manager) {
+      await manager.save(VerificationToken, verificationToken);
+    } else {
+      await this.verificationTokenRepository.save(verificationToken);
+    }
 
     return rawToken;
   }

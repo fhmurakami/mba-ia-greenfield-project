@@ -32,7 +32,7 @@ describe('UsersService (integration)', () => {
     channelsService = moduleRef.get(ChannelsService);
     dataSource = moduleRef.get(DataSource);
     userRepository = moduleRef.get(getRepositoryToken(User));
-    channelRepository = moduleRef.get(getRepositoryToken(Channel));
+    channelRepository = dataSource.getRepository(Channel);
   });
 
   afterAll(async () => {
@@ -131,9 +131,9 @@ describe('UsersService (integration)', () => {
       ).rejects.toThrow(EmailAlreadyExistsException);
     });
 
-    it('should roll back user row if channel creation fails', async () => {
+    it('should delete created user when channel creation fails', async () => {
       jest
-        .spyOn(channelsService, 'createForUser')
+        .spyOn(channelsService, 'createChannel')
         .mockRejectedValueOnce(new Error('Channel creation failed'));
 
       await expect(
@@ -143,38 +143,22 @@ describe('UsersService (integration)', () => {
       expect(await userRepository.count()).toBe(0);
       expect(await channelRepository.count()).toBe(0);
     });
+  });
 
-    it('should participate in an external EntityManager transaction and roll back when outer transaction fails', async () => {
-      await expect(
-        dataSource.transaction(async (manager) => {
-          await usersService.createUserWithChannel(
-            'outer-tx@example.com',
-            'hashed-password',
-            manager,
-          );
-          throw new Error('Outer transaction failure');
-        }),
-      ).rejects.toThrow('Outer transaction failure');
+  describe('deleteById', () => {
+    it('should delete user and cascade to linked channel', async () => {
+      const created = await usersService.createUserWithChannel(
+        'cascade-delete@example.com',
+        'hashed-password',
+      );
+
+      expect(await userRepository.count()).toBe(1);
+      expect(await channelRepository.count()).toBe(1);
+
+      await usersService.deleteById(created.id);
 
       expect(await userRepository.count()).toBe(0);
       expect(await channelRepository.count()).toBe(0);
-    });
-
-    it('should resolve nickname collision via savepoint inside an external transaction without aborting it', async () => {
-      await usersService.createUserWithChannel('outer@one.com', 'hashed-1');
-
-      const second = await dataSource.transaction((manager) =>
-        usersService.createUserWithChannel(
-          'outer@two.com',
-          'hashed-2',
-          manager,
-        ),
-      );
-
-      expect(second.channel.nickname).toMatch(/^outer_[a-z0-9]{3}$/);
-      expect(second.channel.name).toBe(second.channel.nickname);
-      expect(await userRepository.count()).toBe(2);
-      expect(await channelRepository.count()).toBe(2);
     });
   });
 

@@ -84,8 +84,8 @@
 ### SI-02.14 — Extract ChannelsModule and ChannelsService
 
 - **Status:** completed
-- **Tests:** 6 suites passed (45 tests)
-- **Observations:** none
+- **Tests:** 9 suites passed (138 tests)
+- **Observations:** Reimplemented with full `ChannelsModule` encapsulation: `ChannelsModule` exports only `[ChannelsService]` (keeping `Repository<Channel>` private); `ChannelsService.createChannel(userId, email)` owns email-prefix extraction, nickname derivation, its own transaction, `existsBy` pre-checks, and `23505` savepoint retries without receiving `EntityManager`; `UsersService.createUserWithChannel` commits `User` before calling `ChannelsService.createChannel` and compensates with `userRepository.delete(savedUser.id)` on failure; `AuthService.register` saves the verification token via `verificationTokenRepository.save` and compensates via `usersService.deleteById(user.id)` (cascading to `channels`) on failure. All 9 correlated test suites updated and passing.
 
 ### SI-02.15 — Proactive Nickname Collision Pre-Check with Race-Condition Retry in ChannelsService
 

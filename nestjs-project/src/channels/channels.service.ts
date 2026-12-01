@@ -1,8 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
 import { Channel } from './entities/channel.entity';
-import { appendRandomSuffix, sanitizeNickname } from './nickname.util';
+import {
+  appendRandomSuffix,
+  extractEmailPrefix,
+  sanitizeNickname,
+} from './nickname.util';
 
 interface PostgresDriverError {
   code?: string;
@@ -31,19 +35,11 @@ export class ChannelsService {
     private readonly channelRepository: Repository<Channel>,
   ) {}
 
-  async createForUser(
-    userId: string,
-    emailPrefix: string,
-    manager?: EntityManager,
-  ): Promise<Channel> {
-    const baseNickname = sanitizeNickname(emailPrefix);
+  async createChannel(userId: string, email: string): Promise<Channel> {
+    const baseNickname = sanitizeNickname(extractEmailPrefix(email));
 
-    const runWithManager = async (
-      txManager: EntityManager,
-    ): Promise<Channel> => {
-      const repo = manager
-        ? txManager.getRepository(Channel)
-        : this.channelRepository;
+    return this.channelRepository.manager.transaction(async (txManager) => {
+      const repo = txManager.getRepository(Channel);
       let candidateNickname = baseNickname;
 
       for (let attempt = 0; attempt <= MAX_NICKNAME_RETRIES; attempt++) {
@@ -55,13 +51,14 @@ export class ChannelsService {
 
         try {
           return await txManager.transaction(async (subManager) => {
-            const channel = this.channelRepository.create({
+            const subRepo = subManager.getRepository(Channel);
+            const channel = subRepo.create({
               name: candidateNickname,
               nickname: candidateNickname,
               description: null,
               user_id: userId,
             });
-            return subManager.save(Channel, channel);
+            return subRepo.save(channel);
           });
         } catch (error: unknown) {
           if (isNicknameUniqueViolation(error)) {
@@ -73,10 +70,6 @@ export class ChannelsService {
       }
 
       throw new Error('Failed to create channel after maximum retries');
-    };
-
-    return manager
-      ? runWithManager(manager)
-      : this.channelRepository.manager.transaction(runWithManager);
+    });
   }
 }

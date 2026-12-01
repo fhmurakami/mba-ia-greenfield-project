@@ -13,6 +13,10 @@ function randomAlphanumeric(length: number): string {
   return result;
 }
 
+export function extractEmailPrefix(email: string): string {
+  return email.trim().split('@')[0] ?? '';
+}
+
 export function sanitizeNickname(emailPrefix: string): string {
   const cleaned = emailPrefix
     .toLowerCase()

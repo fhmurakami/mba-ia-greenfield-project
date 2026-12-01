@@ -1,11 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import {
-  DataSource,
-  EntityManager,
-  QueryFailedError,
-  Repository,
-} from 'typeorm';
+import { EntityManager, QueryFailedError, Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
 import { normalizeEmail } from '../common/utils/email.util';
@@ -38,7 +33,6 @@ export class UsersService {
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly channelsService: ChannelsService,
-    private readonly dataSource: DataSource,
   ) {}
 
   async existsByEmail(email: string): Promise<boolean> {
@@ -48,40 +42,37 @@ export class UsersService {
   async createUserWithChannel(
     email: string,
     hashedPassword: string,
-    manager?: EntityManager,
   ): Promise<User> {
     const normalizedEmail = normalizeEmail(email);
-    const emailPrefix = normalizedEmail.split('@')[0] ?? '';
+    const user = this.userRepository.create({
+      email: normalizedEmail,
+      password: hashedPassword,
+    });
 
-    const runInTransaction = async (
-      txManager: EntityManager,
-    ): Promise<User> => {
-      const user = this.userRepository.create({
-        email: normalizedEmail,
-        password: hashedPassword,
-      });
-
-      let savedUser: User;
-      try {
-        savedUser = await txManager.save(User, user);
-      } catch (error: unknown) {
-        if (isEmailUniqueViolation(error)) {
-          throw new EmailAlreadyExistsException();
-        }
-        throw error;
+    let savedUser: User;
+    try {
+      savedUser = await this.userRepository.save(user);
+    } catch (error: unknown) {
+      if (isEmailUniqueViolation(error)) {
+        throw new EmailAlreadyExistsException();
       }
+      throw error;
+    }
 
-      savedUser.channel = await this.channelsService.createForUser(
+    try {
+      savedUser.channel = await this.channelsService.createChannel(
         savedUser.id,
-        emailPrefix,
-        txManager,
+        normalizedEmail,
       );
       return savedUser;
-    };
+    } catch (error: unknown) {
+      await this.userRepository.delete(savedUser.id);
+      throw error;
+    }
+  }
 
-    return manager
-      ? runInTransaction(manager)
-      : this.dataSource.transaction(runInTransaction);
+  async deleteById(id: string): Promise<void> {
+    await this.userRepository.delete(id);
   }
 
   async findByEmail(email: string): Promise<User | null> {
