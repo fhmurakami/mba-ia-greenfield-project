@@ -21,7 +21,7 @@ import {
 } from '../src/auth/entities/verification-token.entity';
 import { configureApp } from '../src/common/configure-app';
 import { MAIL_SUBJECTS } from '../src/mail/mail.constants';
-import { Channel } from '../src/users/entities/channel.entity';
+import { Channel } from '../src/channels/entities/channel.entity';
 import { User } from '../src/users/entities/user.entity';
 import { clearTestTables } from './create-test-data-source';
 import {
@@ -120,8 +120,8 @@ describe('AuthController (e2e)', () => {
   ): Promise<{ userId: string }> => {
     const { userId, token } = await registerAndGetToken(email);
     await request(app.getHttpServer())
-      .post('/auth/confirm-email')
-      .send({ token })
+      .get('/auth/confirm-email')
+      .query({ token })
       .expect(204);
     await clearMailpitMessages();
     return { userId };
@@ -372,15 +372,15 @@ describe('AuthController (e2e)', () => {
     });
   });
 
-  describe('POST /auth/confirm-email', () => {
+  describe('GET /auth/confirm-email', () => {
     it('should return 204 with empty body and mark user as confirmed', async () => {
       const { userId, token } = await registerAndGetToken(
         'confirm-e2e@example.com',
       );
 
       const response = await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token })
+        .get('/auth/confirm-email')
+        .query({ token })
         .expect(204);
 
       expect(response.text).toBe('');
@@ -391,10 +391,27 @@ describe('AuthController (e2e)', () => {
       expect(user?.is_confirmed).toBe(true);
     });
 
+    it('should return 204 even when a stale Authorization Bearer header is attached', async () => {
+      const { userId, token } = await registerAndGetToken(
+        'confirm-stale-auth-e2e@example.com',
+      );
+
+      await request(app.getHttpServer())
+        .get('/auth/confirm-email')
+        .query({ token })
+        .set('Authorization', 'Bearer stale-token')
+        .expect(204);
+
+      const user = await dataSource.getRepository(User).findOneBy({
+        id: userId,
+      });
+      expect(user?.is_confirmed).toBe(true);
+    });
+
     it('should return 401 INVALID_TOKEN when token does not exist', async () => {
       const response = await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token: '0'.repeat(64) })
+        .get('/auth/confirm-email')
+        .query({ token: '0'.repeat(64) })
         .expect(401);
 
       const body = response.body as ErrorResponseBody;
@@ -409,13 +426,13 @@ describe('AuthController (e2e)', () => {
       const { token } = await registerAndGetToken('used-e2e@example.com');
 
       await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token })
+        .get('/auth/confirm-email')
+        .query({ token })
         .expect(204);
 
       const response = await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token })
+        .get('/auth/confirm-email')
+        .query({ token })
         .expect(401);
 
       const body = response.body as ErrorResponseBody;
@@ -439,8 +456,8 @@ describe('AuthController (e2e)', () => {
         );
 
       const response = await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token })
+        .get('/auth/confirm-email')
+        .query({ token })
         .expect(401);
 
       const body = response.body as ErrorResponseBody;
@@ -451,10 +468,10 @@ describe('AuthController (e2e)', () => {
       });
     });
 
-    it('should return 400 VALIDATION_ERROR when token is missing or empty', async () => {
+    it('should return 400 VALIDATION_ERROR when token query param is missing, empty, or unknown params are provided', async () => {
       const emptyResponse = await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token: '' })
+        .get('/auth/confirm-email')
+        .query({ token: '' })
         .expect(400);
 
       const emptyBody = emptyResponse.body as ErrorResponseBody;
@@ -465,8 +482,7 @@ describe('AuthController (e2e)', () => {
       );
 
       const missingResponse = await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({})
+        .get('/auth/confirm-email')
         .expect(400);
 
       const missingBody = missingResponse.body as ErrorResponseBody;
@@ -477,6 +493,18 @@ describe('AuthController (e2e)', () => {
           'token should not be empty',
           'token must be a string',
         ]),
+      );
+
+      const unknownParamResponse = await request(app.getHttpServer())
+        .get('/auth/confirm-email')
+        .query({ token: '0'.repeat(64), extra: 'unexpected' })
+        .expect(400);
+
+      const unknownParamBody = unknownParamResponse.body as ErrorResponseBody;
+      expect(unknownParamBody.statusCode).toBe(400);
+      expect(unknownParamBody.error).toBe('VALIDATION_ERROR');
+      expect(unknownParamBody.message).toEqual(
+        expect.arrayContaining(['property extra should not exist']),
       );
     });
   });
@@ -499,13 +527,13 @@ describe('AuthController (e2e)', () => {
       expect(newToken).not.toBe(oldToken);
 
       await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token: oldToken })
+        .get('/auth/confirm-email')
+        .query({ token: oldToken })
         .expect(401);
 
       await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token: newToken })
+        .get('/auth/confirm-email')
+        .query({ token: newToken })
         .expect(204);
     });
 
@@ -522,8 +550,8 @@ describe('AuthController (e2e)', () => {
     it('should return 204 without sending email when user is already confirmed', async () => {
       const { token } = await registerAndGetToken('confirmed-e2e@example.com');
       await request(app.getHttpServer())
-        .post('/auth/confirm-email')
-        .send({ token })
+        .get('/auth/confirm-email')
+        .query({ token })
         .expect(204);
       await clearMailpitMessages();
 

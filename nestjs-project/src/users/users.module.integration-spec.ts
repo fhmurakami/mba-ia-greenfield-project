@@ -2,9 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken, TypeOrmModule } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { getTestTypeOrmOptions } from '../../test/create-test-data-source';
-import { Channel } from './entities/channel.entity';
 import { User } from './entities/user.entity';
 import { UsersModule } from './users.module';
+import { UsersService } from './users.service';
 
 describe('UsersModule (integration)', () => {
   let moduleRef: TestingModule;
@@ -19,15 +19,13 @@ describe('UsersModule (integration)', () => {
     await moduleRef.close();
   });
 
-  it('should compile successfully and export User and Channel repositories', () => {
+  it('should compile successfully and export User repository and UsersService', () => {
     expect(moduleRef).toBeDefined();
 
     const userRepo = moduleRef.get<Repository<User>>(getRepositoryToken(User));
-    const channelRepo = moduleRef.get<Repository<Channel>>(
-      getRepositoryToken(Channel),
-    );
+    const usersService = moduleRef.get(UsersService);
 
     expect(userRepo).toBeDefined();
-    expect(channelRepo).toBeDefined();
+    expect(usersService).toBeDefined();
   });
 });

@@ -1,4 +1,12 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
@@ -21,9 +29,9 @@ export class AuthController {
   }
 
   @Public()
-  @Post('confirm-email')
+  @Get('confirm-email')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async confirmEmail(@Body() dto: ConfirmEmailDto): Promise<void> {
+  async confirmEmail(@Query() dto: ConfirmEmailDto): Promise<void> {
     await this.authService.confirm(dto.token);
   }
 

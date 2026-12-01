@@ -21,7 +21,7 @@ import {
 } from '../common/exceptions/domain.exception';
 import authConfig from '../config/auth.config';
 import { MailService } from '../mail/mail.service';
-import { Channel } from '../users/entities/channel.entity';
+import { Channel } from '../channels/entities/channel.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import {

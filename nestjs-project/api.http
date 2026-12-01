@@ -39,12 +39,7 @@ Content-Type: application/json
 }
 
 ### 2b. Confirmar E-mail (204 No Content)
-POST {{baseUrl}}/auth/confirm-email
-Content-Type: application/json
-
-{
-  "token": "{{confirmationToken}}"
-}
+GET {{baseUrl}}/auth/confirm-email?token={{confirmationToken}}
 
 ### 3. Login (captura access_token e refresh_token)
 # @name login

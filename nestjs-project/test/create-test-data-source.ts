@@ -1,5 +1,6 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { DataSource, DataSourceOptions } from 'typeorm';
+import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
 import databaseConfig from '../src/config/database.config';
 
 export function getTestTypeOrmOptions(
@@ -20,6 +21,12 @@ export function getTestTypeOrmOptions(
 
 export async function createTestDataSource(
   entities: NonNullable<DataSourceOptions['entities']>,
+  overrides: Partial<
+    Pick<
+      PostgresConnectionOptions,
+      'database' | 'migrations' | 'entities' | 'synchronize'
+    >
+  > = {},
 ): Promise<DataSource> {
   const db = databaseConfig();
   const dataSource = new DataSource({
@@ -28,9 +35,10 @@ export async function createTestDataSource(
     port: db.port,
     username: db.username,
     password: db.password,
-    database: db.database,
-    entities,
-    synchronize: false,
+    database: overrides.database ?? db.database,
+    entities: overrides.entities ?? entities,
+    ...(overrides.migrations ? { migrations: overrides.migrations } : {}),
+    synchronize: overrides.synchronize ?? false,
   });
 
   return dataSource.initialize();

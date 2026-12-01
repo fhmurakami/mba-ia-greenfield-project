@@ -1,7 +1,7 @@
 # Phase 02 — Cadastro, Login e Gerenciamento de Conta — Progress
 
-**Status:** in_progress
-**SIs:** 13/17 completed
+**Status:** completed
+**SIs:** 17/17 completed
 
 ### SI-02.1 — Dependencies, Configuration Namespaces, and Docker Compose
 
@@ -83,26 +83,26 @@
 
 ### SI-02.14 — Extract ChannelsModule and ChannelsService
 
-- **Status:** pending
-- **Tests:** pending
+- **Status:** completed
+- **Tests:** 6 suites passed (45 tests)
 - **Observations:** none
 
 ### SI-02.15 — Proactive Nickname Collision Pre-Check with Race-Condition Retry in ChannelsService
 
-- **Status:** pending
-- **Tests:** pending
+- **Status:** completed
+- **Tests:** 3 suites passed (29 tests)
 - **Observations:** none
 
 ### SI-02.16 — Automated TypeORM Migration Integration Test
 
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 1 suite passed (1 test)
+- **Observations:** Extended `createTestDataSource` in `test/create-test-data-source.ts` with optional `database`/`migrations`/`entities`/`synchronize` overrides so `migrations.integration-spec.ts` reuses the shared helper without duplicating DataSource configuration.
 
 ### SI-02.17 — Change Email Confirmation Endpoint from POST to GET with Query Token
 
-- **Status:** pending
-- **Tests:** pending
+- **Status:** completed
+- **Tests:** 1 E2E suite passed (63 tests)
 - **Observations:** none
 
 ## Out-of-Scope Tasks

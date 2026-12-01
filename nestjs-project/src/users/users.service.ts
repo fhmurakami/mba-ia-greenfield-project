@@ -6,11 +6,10 @@ import {
   QueryFailedError,
   Repository,
 } from 'typeorm';
+import { ChannelsService } from '../channels/channels.service';
 import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
 import { normalizeEmail } from '../common/utils/email.util';
-import { Channel } from './entities/channel.entity';
 import { User } from './entities/user.entity';
-import { appendRandomSuffix, sanitizeNickname } from './nickname.util';
 
 interface PostgresDriverError {
   code?: string;
@@ -20,12 +19,8 @@ interface PostgresDriverError {
 
 const PG_UNIQUE_VIOLATION = '23505';
 const EMAIL_COLUMN = 'email';
-const NICKNAME_COLUMN = 'nickname';
 
-function isUniqueViolation(
-  error: unknown,
-  column: 'email' | 'nickname',
-): boolean {
+function isEmailUniqueViolation(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) {
     return false;
   }
@@ -33,7 +28,7 @@ function isUniqueViolation(
   const driverError = error.driverError as PostgresDriverError | undefined;
   return (
     driverError?.code === PG_UNIQUE_VIOLATION &&
-    (driverError.detail?.includes(`(${column})=`) ?? false)
+    (driverError.detail?.includes(`(${EMAIL_COLUMN})=`) ?? false)
   );
 }
 
@@ -42,8 +37,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
-    @InjectRepository(Channel)
-    private readonly channelRepository: Repository<Channel>,
+    private readonly channelsService: ChannelsService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -58,7 +52,6 @@ export class UsersService {
   ): Promise<User> {
     const normalizedEmail = normalizeEmail(email);
     const emailPrefix = normalizedEmail.split('@')[0] ?? '';
-    const baseNickname = sanitizeNickname(emailPrefix);
 
     const runInTransaction = async (
       txManager: EntityManager,
@@ -72,46 +65,17 @@ export class UsersService {
       try {
         savedUser = await txManager.save(User, user);
       } catch (error: unknown) {
-        if (isUniqueViolation(error, EMAIL_COLUMN)) {
+        if (isEmailUniqueViolation(error)) {
           throw new EmailAlreadyExistsException();
         }
         throw error;
       }
 
-      const maxRetries = 5;
-      let savedChannel: Channel | undefined;
-
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        const candidateNickname =
-          attempt === 0 ? baseNickname : appendRandomSuffix(baseNickname);
-
-        try {
-          savedChannel = await txManager.transaction(async (subManager) => {
-            const channel = this.channelRepository.create({
-              name: candidateNickname,
-              nickname: candidateNickname,
-              description: null,
-              user_id: savedUser.id,
-            });
-            return subManager.save(Channel, channel);
-          });
-          break;
-        } catch (error: unknown) {
-          if (
-            isUniqueViolation(error, NICKNAME_COLUMN) &&
-            attempt < maxRetries
-          ) {
-            continue;
-          }
-          throw error;
-        }
-      }
-
-      if (!savedChannel) {
-        throw new Error('Failed to create channel after maximum retries');
-      }
-
-      savedUser.channel = savedChannel;
+      savedUser.channel = await this.channelsService.createForUser(
+        savedUser.id,
+        emailPrefix,
+        txManager,
+      );
       return savedUser;
     };
 

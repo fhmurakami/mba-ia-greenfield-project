@@ -4,7 +4,7 @@ import {
   clearTestTables,
   createTestDataSource,
 } from '../../../test/create-test-data-source';
-import { Channel } from '../../users/entities/channel.entity';
+import { Channel } from '../../channels/entities/channel.entity';
 import { User } from '../../users/entities/user.entity';
 import {
   VerificationToken,

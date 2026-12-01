@@ -831,11 +831,11 @@ Linearized implementation order: SI-02.1 → SI-02.2, SI-02.3, SI-02.5 (parallel
 - [x] Global ValidationPipe with whitelist and transform
 - [x] Mailpit service in Docker Compose for local email testing
 - [x] Email templates (confirmation, password reset) via Handlebars
-- [ ] Independent `ChannelsModule` and `ChannelsService` decoupled from `UsersModule` (`SI-02.14`)
-- [ ] Proactive nickname availability pre-check with savepoint retry fallback on `23505` race conditions (`SI-02.15`)
-- [ ] Automated TypeORM migration up/down/up integration test in an isolated temporary database (`SI-02.16`)
-- [ ] Email confirmation exposed via `GET /auth/confirm-email?token=<token>` matching the confirmation email link (`SI-02.17`)
-- [ ] All SI tests pass (`docker compose exec nestjs-api npm test`)
-- [ ] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
-- [ ] Type/compilation check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
-- [ ] Project builds successfully (`docker compose exec nestjs-api npm run build`)
+- [x] Independent `ChannelsModule` and `ChannelsService` decoupled from `UsersModule` (`SI-02.14`)
+- [x] Proactive nickname availability pre-check with savepoint retry fallback on `23505` race conditions (`SI-02.15`)
+- [x] Automated TypeORM migration up/down/up integration test in an isolated temporary database (`SI-02.16`)
+- [x] Email confirmation exposed via `GET /auth/confirm-email?token=<token>` matching the confirmation email link (`SI-02.17`)
+- [x] All SI tests pass (`docker compose exec nestjs-api npm test`)
+- [x] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
+- [x] Type/compilation check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
+- [x] Project builds successfully (`docker compose exec nestjs-api npm run build`)

@@ -5,8 +5,9 @@ import {
   clearTestTables,
   getTestTypeOrmOptions,
 } from '../../test/create-test-data-source';
+import { ChannelsService } from '../channels/channels.service';
+import { Channel } from '../channels/entities/channel.entity';
 import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
-import { Channel } from './entities/channel.entity';
 import { User } from './entities/user.entity';
 import { UsersModule } from './users.module';
 import { UsersService } from './users.service';
@@ -14,6 +15,7 @@ import { UsersService } from './users.service';
 describe('UsersService (integration)', () => {
   let moduleRef: TestingModule;
   let usersService: UsersService;
+  let channelsService: ChannelsService;
   let dataSource: DataSource;
   let userRepository: Repository<User>;
   let channelRepository: Repository<Channel>;
@@ -27,6 +29,7 @@ describe('UsersService (integration)', () => {
     }).compile();
 
     usersService = moduleRef.get(UsersService);
+    channelsService = moduleRef.get(ChannelsService);
     dataSource = moduleRef.get(DataSource);
     userRepository = moduleRef.get(getRepositoryToken(User));
     channelRepository = moduleRef.get(getRepositoryToken(Channel));
@@ -129,18 +132,13 @@ describe('UsersService (integration)', () => {
     });
 
     it('should roll back user row if channel creation fails', async () => {
-      const invalidChannel = new Channel();
-      invalidChannel.name = 'x'.repeat(100); // exceeds varchar(50)
-      invalidChannel.nickname = 'valid_nick';
-      invalidChannel.description = null;
-
       jest
-        .spyOn(channelRepository, 'create')
-        .mockReturnValueOnce(invalidChannel);
+        .spyOn(channelsService, 'createForUser')
+        .mockRejectedValueOnce(new Error('Channel creation failed'));
 
       await expect(
         usersService.createUserWithChannel('rollback@example.com', 'hashed'),
-      ).rejects.toThrow();
+      ).rejects.toThrow('Channel creation failed');
 
       expect(await userRepository.count()).toBe(0);
       expect(await channelRepository.count()).toBe(0);

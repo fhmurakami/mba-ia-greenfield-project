@@ -3,8 +3,8 @@ import {
   clearTestTables,
   createTestDataSource,
 } from '../../../test/create-test-data-source';
+import { User } from '../../users/entities/user.entity';
 import { Channel } from './channel.entity';
-import { User } from './user.entity';
 
 describe('Channel entity (integration)', () => {
   let dataSource: DataSource;

@@ -31,7 +31,7 @@ import authConfig from '../config/auth.config';
 import databaseConfig from '../config/database.config';
 import mailConfig from '../config/mail.config';
 import { MAIL_SUBJECTS } from '../mail/mail.constants';
-import { Channel } from '../users/entities/channel.entity';
+import { Channel } from '../channels/entities/channel.entity';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { AuthModule } from './auth.module';

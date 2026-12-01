@@ -3,7 +3,7 @@ import {
   clearTestTables,
   createTestDataSource,
 } from '../../../test/create-test-data-source';
-import { Channel } from './channel.entity';
+import { Channel } from '../../channels/entities/channel.entity';
 import { User } from './user.entity';
 
 describe('User entity (integration)', () => {

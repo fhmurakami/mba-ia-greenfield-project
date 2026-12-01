@@ -8,8 +8,9 @@ import {
   SelectQueryBuilder,
   UpdateResult,
 } from 'typeorm';
+import { ChannelsService } from '../channels/channels.service';
+import { Channel } from '../channels/entities/channel.entity';
 import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
-import { Channel } from './entities/channel.entity';
 import { User } from './entities/user.entity';
 import { UsersService } from './users.service';
 
@@ -43,12 +44,9 @@ describe('UsersService (unit)', () => {
       'addSelect' | 'leftJoinAndSelect' | 'where' | 'getOne'
     >
   >;
-  let channelRepository: jest.Mocked<Pick<Repository<Channel>, 'create'>>;
+  let channelsService: jest.Mocked<Pick<ChannelsService, 'createForUser'>>;
   let dataSource: jest.Mocked<Pick<DataSource, 'transaction'>>;
-  let txManager: jest.Mocked<
-    Pick<EntityManager, 'save' | 'transaction' | 'update'>
-  >;
-  let subManager: jest.Mocked<Pick<EntityManager, 'save'>>;
+  let txManager: jest.Mocked<Pick<EntityManager, 'save' | 'update'>>;
 
   beforeAll(async () => {
     queryBuilder = {
@@ -63,19 +61,15 @@ describe('UsersService (unit)', () => {
       createQueryBuilder: jest.fn(),
       update: jest.fn(),
     };
-    channelRepository = {
-      create: jest.fn(),
+    channelsService = {
+      createForUser: jest.fn(),
     };
     dataSource = {
       transaction: jest.fn(),
     };
     txManager = {
       save: jest.fn(),
-      transaction: jest.fn(),
       update: jest.fn(),
-    };
-    subManager = {
-      save: jest.fn(),
     };
 
     moduleRef = await Test.createTestingModule({
@@ -86,8 +80,8 @@ describe('UsersService (unit)', () => {
           useValue: userRepository,
         },
         {
-          provide: getRepositoryToken(Channel),
-          useValue: channelRepository,
+          provide: ChannelsService,
+          useValue: channelsService,
         },
         {
           provide: DataSource,
@@ -112,12 +106,10 @@ describe('UsersService (unit)', () => {
     queryBuilder.leftJoinAndSelect.mockReset();
     queryBuilder.where.mockReset();
     queryBuilder.getOne.mockReset();
-    channelRepository.create.mockReset();
+    channelsService.createForUser.mockReset();
     dataSource.transaction.mockReset();
     txManager.save.mockReset();
-    txManager.transaction.mockReset();
     txManager.update.mockReset();
-    subManager.save.mockReset();
 
     const defaultUpdateResult: UpdateResult = {
       affected: 1,
@@ -137,9 +129,6 @@ describe('UsersService (unit)', () => {
     userRepository.create.mockImplementation((entityLike) =>
       Object.assign(new User(), entityLike),
     );
-    channelRepository.create.mockImplementation((entityLike) =>
-      Object.assign(new Channel(), entityLike),
-    );
     dataSource.transaction.mockImplementation(
       (
         isolationOrCb:
@@ -152,20 +141,6 @@ describe('UsersService (unit)', () => {
           throw new Error('Expected transaction callback');
         }
         return cb(txManager as unknown as EntityManager);
-      },
-    );
-    txManager.transaction.mockImplementation(
-      (
-        isolationOrCb:
-          string | ((entityManager: EntityManager) => Promise<unknown>),
-        maybeCb?: (entityManager: EntityManager) => Promise<unknown>,
-      ) => {
-        const cb =
-          typeof isolationOrCb === 'function' ? isolationOrCb : maybeCb;
-        if (!cb) {
-          throw new Error('Expected nested transaction callback');
-        }
-        return cb(subManager as unknown as EntityManager);
       },
     );
   });
@@ -210,7 +185,7 @@ describe('UsersService (unit)', () => {
   });
 
   describe('createUserWithChannel', () => {
-    it('should start dataSource.transaction when manager is omitted and create user and channel', async () => {
+    it('should start dataSource.transaction when manager is omitted and delegate channel creation to ChannelsService', async () => {
       const savedUser = Object.assign(new User(), {
         id: 'user-uuid-1',
         email: 'alice@example.com',
@@ -225,7 +200,7 @@ describe('UsersService (unit)', () => {
       });
 
       txManager.save.mockResolvedValueOnce(savedUser);
-      subManager.save.mockResolvedValueOnce(savedChannel);
+      channelsService.createForUser.mockResolvedValueOnce(savedChannel);
 
       const result = await usersService.createUserWithChannel(
         'alice@example.com',
@@ -233,7 +208,11 @@ describe('UsersService (unit)', () => {
       );
 
       expect(dataSource.transaction).toHaveBeenCalledTimes(1);
-      expect(txManager.transaction).toHaveBeenCalledTimes(1);
+      expect(channelsService.createForUser).toHaveBeenCalledWith(
+        'user-uuid-1',
+        'alice',
+        txManager,
+      );
       expect(result).toBe(savedUser);
       expect(result.channel).toBe(savedChannel);
     });
@@ -253,7 +232,7 @@ describe('UsersService (unit)', () => {
       });
 
       txManager.save.mockResolvedValueOnce(savedUser);
-      subManager.save.mockResolvedValueOnce(savedChannel);
+      channelsService.createForUser.mockResolvedValueOnce(savedChannel);
 
       const result = await usersService.createUserWithChannel(
         'bob@example.com',
@@ -262,11 +241,15 @@ describe('UsersService (unit)', () => {
       );
 
       expect(dataSource.transaction).not.toHaveBeenCalled();
-      expect(txManager.transaction).toHaveBeenCalledTimes(1);
+      expect(channelsService.createForUser).toHaveBeenCalledWith(
+        'user-uuid-2',
+        'bob',
+        txManager,
+      );
       expect(result.channel).toBe(savedChannel);
     });
 
-    it('should translate email 23505 QueryFailedError on user save to EmailAlreadyExistsException without creating channel', async () => {
+    it('should translate email 23505 QueryFailedError on user save to EmailAlreadyExistsException without calling ChannelsService', async () => {
       txManager.save.mockRejectedValueOnce(
         createUniqueViolationError(
           'Key (email)=(alice@example.com) already exists.',
@@ -280,8 +263,7 @@ describe('UsersService (unit)', () => {
         ),
       ).rejects.toThrow(EmailAlreadyExistsException);
 
-      expect(txManager.transaction).not.toHaveBeenCalled();
-      expect(subManager.save).not.toHaveBeenCalled();
+      expect(channelsService.createForUser).not.toHaveBeenCalled();
     });
 
     it('should rethrow non-email QueryFailedError on user save without converting to EmailAlreadyExistsException', async () => {
@@ -297,7 +279,7 @@ describe('UsersService (unit)', () => {
         ),
       ).rejects.toBe(otherUniqueError);
 
-      expect(txManager.transaction).not.toHaveBeenCalled();
+      expect(channelsService.createForUser).not.toHaveBeenCalled();
     });
 
     it('should rethrow generic errors on user save', async () => {
@@ -310,40 +292,30 @@ describe('UsersService (unit)', () => {
           'hashed-password',
         ),
       ).rejects.toBe(genericError);
+
+      expect(channelsService.createForUser).not.toHaveBeenCalled();
     });
 
-    it('should retry channel save via nested savepoint with random suffix on nickname 23505 collision', async () => {
+    it('should propagate errors thrown by ChannelsService.createForUser', async () => {
       const savedUser = Object.assign(new User(), {
         id: 'user-uuid-3',
         email: 'alice@example.com',
         password: 'hashed-password',
       });
-      const retriedChannel = Object.assign(new Channel(), {
-        id: 'channel-uuid-3',
-        name: 'alice_x9z',
-        nickname: 'alice_x9z',
-        description: null,
-        user_id: 'user-uuid-3',
-      });
+      const channelError = new Error('Failed to create channel');
 
       txManager.save.mockResolvedValueOnce(savedUser);
-      subManager.save
-        .mockRejectedValueOnce(
-          createUniqueViolationError('Key (nickname)=(alice) already exists.'),
-        )
-        .mockResolvedValueOnce(retriedChannel);
+      channelsService.createForUser.mockRejectedValueOnce(channelError);
 
-      const result = await usersService.createUserWithChannel(
-        'alice@example.com',
-        'hashed-password',
-      );
-
-      expect(txManager.transaction).toHaveBeenCalledTimes(2);
-      expect(subManager.save).toHaveBeenCalledTimes(2);
-      expect(result.channel).toBe(retriedChannel);
+      await expect(
+        usersService.createUserWithChannel(
+          'alice@example.com',
+          'hashed-password',
+        ),
+      ).rejects.toBe(channelError);
     });
 
-    it('should normalize email with trim and lowercase before creating user', async () => {
+    it('should normalize email with trim and lowercase before creating user and extracting emailPrefix', async () => {
       const savedUser = Object.assign(new User(), {
         id: 'user-uuid-4',
         email: 'alice@example.com',
@@ -358,7 +330,7 @@ describe('UsersService (unit)', () => {
       });
 
       txManager.save.mockResolvedValueOnce(savedUser);
-      subManager.save.mockResolvedValueOnce(savedChannel);
+      channelsService.createForUser.mockResolvedValueOnce(savedChannel);
 
       await usersService.createUserWithChannel(
         '  Alice@Example.com  ',
@@ -369,6 +341,11 @@ describe('UsersService (unit)', () => {
         email: 'alice@example.com',
         password: 'hashed-password',
       });
+      expect(channelsService.createForUser).toHaveBeenCalledWith(
+        'user-uuid-4',
+        'alice',
+        txManager,
+      );
     });
   });
 
