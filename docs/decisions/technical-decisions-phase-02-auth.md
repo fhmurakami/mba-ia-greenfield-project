@@ -246,11 +246,11 @@
 
 **Options:**
 
-### Option A: `[a-z0-9_]` sanitization (46-char cap), `user_<8>` fallback, and `_<3>` random suffix on collision
+### Option A: `[a-z0-9_]` sanitization (46-char cap), `user_<8>` fallback, and `_<3>` random suffix on collision (pre-check + savepoint retry)
 
-- Lowercases the email prefix, strips any character outside `[a-z0-9_]`, and truncates to 46 characters to reserve 4 characters for collision handling within `varchar(50)`. If sanitization produces an empty string, falls back to `user_` + 8 random `[a-z0-9]` characters (`crypto.randomInt`). On PostgreSQL unique constraint violation (`23505`), retries inside nested savepoints appending `_` + 3 random `[a-z0-9]` characters (up to 5 attempts).
-- **Pros:** Safe, URL-friendly handles with no ambiguous punctuation; deterministic-length reservation guarantees `nickname.length <= 50` even after collision suffixing; no extra pre-insert `SELECT` round-trip in the common non-colliding path; cryptographically uniform `randomInt` avoids predictable sequential enumeration (`alice_1`, `alice_2`).
-- **Cons:** Stripping dots/hyphens merges tokens (`alice.creator` -> `alicecreator`) instead of preserving separators; 3-character suffix space (`36^3 = 46,656`) relies on retry attempts under high collision density; nested savepoints add slight DB complexity on collision.
+- Lowercases the email prefix, strips any character outside `[a-z0-9_]`, and truncates to 46 characters to reserve 4 characters for collision handling within `varchar(50)`. If sanitization produces an empty string, falls back to `user_` + 8 random `[a-z0-9]` characters (`crypto.randomInt`). Before inserting, `ChannelsService` proactively checks whether the candidate nickname already exists (`existsBy`) and appends `_` + 3 random `[a-z0-9]` characters to avoid forcing unnecessary unique-constraint errors. If a concurrent signup still triggers a PostgreSQL unique violation (`23505`) on `nickname`, retries inside nested savepoints with a new suffix (up to 5 retries total).
+- **Pros:** Safe, URL-friendly handles with no ambiguous punctuation; deterministic-length reservation guarantees `nickname.length <= 50` even after collision suffixing; avoids noisy DB constraint errors and savepoint rollbacks for known collisions while remaining race-safe under concurrency; cryptographically uniform `randomInt` avoids predictable sequential enumeration (`alice_1`, `alice_2`).
+- **Cons:** Stripping dots/hyphens merges tokens (`alice.creator` -> `alicecreator`) instead of preserving separators; one lightweight indexed `EXISTS` check before `INSERT`; 3-character suffix space (`36^3 = 46,656`) relies on retry attempts under high collision density.
 
 ### Option B: Preserve hyphens (`[a-z0-9_-]`) / normalize separators to `_` and sequential numeric suffix (`_1`, `_2`)
 
@@ -264,23 +264,48 @@
 - **Pros:** Virtually eliminates collisions and retry logic; uniform handle format with no empty-prefix edge cases.
 - **Cons:** Poorer UX — contradicts `project-plan.md`'s expectation that the email prefix becomes the initial channel identity; longer, less memorable URL slugs even when no collision exists.
 
-**Recommendation:** **Option A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix)** — Balances clean URL slugs derived from the email prefix with guaranteed `varchar(50)` bounds, resilient registration for edge-case email prefixes, and race-safe collision handling via PostgreSQL unique constraints.
+**Recommendation:** **Option A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix with pre-check + savepoint retry)** — Balances clean URL slugs derived from the email prefix with guaranteed `varchar(50)` bounds, resilient registration for edge-case email prefixes, clean avoidance of avoidable unique-constraint errors via indexed pre-check, and race-safe recovery via PostgreSQL unique constraints.
 
-**Decision:** A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix)
+**Decision:** A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix with pre-check + savepoint retry)
+
+---
+
+## TD-11: Email Confirmation Endpoint HTTP Method
+
+**Context:** Confirmation emails include a clickable link (`<a href="${APP_URL}/auth/confirm-email?token=...">`) that browsers always open via HTTP `GET`. Initially `SI-02.7` implemented `POST /auth/confirm-email` expecting `{ token }` in the JSON body, creating a mismatch with direct browser links before the frontend exists. Password reset (`POST /auth/reset-password`) still requires a JSON body because it carries `new_password`.
+
+**Options:**
+
+### Option A: `GET /auth/confirm-email?token=<token>` (query parameter)
+
+- Expose confirmation directly as `GET /auth/confirm-email` validating `token` from the query string via `ConfirmEmailDto` and global `ValidationPipe`.
+- **Pros:** Clicking the link in the confirmation email works directly in any browser without requiring an intermediate frontend page; aligns the API route with the exact URL rendered in `confirmation.hbs`.
+- **Cons:** Query parameters can appear in HTTP access logs or `Referer` headers; `GET` triggers a state change (email prefetchers/scanners could consume the token prematurely).
+
+### Option B: Keep `POST /auth/confirm-email` (JSON body) with frontend intermediary page
+
+- Email links to a Next.js frontend route (e.g., `FRONTEND_URL/confirm-email#token=...`), which extracts the token client-side and submits `POST /auth/confirm-email` with `{ token }` in the JSON body.
+- **Pros:** Strictly adheres to HTTP idempotency/safety semantics (`POST` for state mutation); URL fragment `#token=...` never hits server logs; resilient against email link scanners.
+- **Cons:** Cannot be confirmed directly via browser link until the Next.js frontend is initialized.
+
+**Recommendation:** **Option B (`POST` via frontend intermediary)** — Better HTTP semantics and token privacy once the frontend exists; **Option A** is pragmatic when direct browser-link confirmation against the API is desired before the frontend is built.
+
+**Decision:** A (`GET /auth/confirm-email?token=<token>`) — Chosen to align the API endpoint directly with the clickable confirmation link opened via `GET` in the browser (`SI-02.17`). `POST /auth/reset-password` remains `POST` with JSON body.
 
 ---
 
 ## Decisions Summary
 
-| ID    | Decision                          | Recommendation                      | Choice                                  |
-| ----- | --------------------------------- | ----------------------------------- | --------------------------------------- |
-| TD-01 | Password Hashing Algorithm        | Argon2id                            | B (Argon2id)                            |
-| TD-02 | Auth Library Approach             | @nestjs/passport + @nestjs/jwt      | B (Custom guards with @nestjs/jwt only) |
-| TD-03 | Refresh Token Strategy            | Rotation (stored in DB)             | A (Refresh Token Rotation)              |
-| TD-04 | Email Confirmation & Reset Tokens | Random opaque tokens in DB          | B (Random Opaque Tokens in Database)    |
-| TD-05 | Email Sending Infrastructure      | @nestjs-modules/mailer              | A (@nestjs-modules/mailer)              |
-| TD-06 | Request Validation Library        | class-validator + class-transformer | A (class-validator + class-transformer) |
-| TD-07 | Error Response Standardization    | Custom Domain Exception Filter      | A (Custom Domain Exception Filter)      |
-| TD-08 | Rate Limiting Strategy            | @nestjs/throttler                   | A (@nestjs/throttler)                   |
-| TD-09 | Refresh Token Format              | Opaque (random bytes)               | A (JWT)                                 |
-| TD-10 | Channel Nickname & Collision Suffix | Option A (`[a-z0-9_]`, `user_<8>`, `_<3>`) | A (`[a-z0-9_]`, `user_<8>`, `_<3>`) |
+| ID    | Decision                            | Recommendation                                  | Choice                                                 |
+| ----- | ----------------------------------- | ----------------------------------------------- | ------------------------------------------------------ |
+| TD-01 | Password Hashing Algorithm          | Argon2id                                        | B (Argon2id)                                           |
+| TD-02 | Auth Library Approach               | @nestjs/passport + @nestjs/jwt                  | B (Custom guards with @nestjs/jwt only)                |
+| TD-03 | Refresh Token Strategy              | Rotation (stored in DB)                         | A (Refresh Token Rotation)                             |
+| TD-04 | Email Confirmation & Reset Tokens   | Random opaque tokens in DB                      | B (Random Opaque Tokens in Database)                   |
+| TD-05 | Email Sending Infrastructure        | @nestjs-modules/mailer                          | A (@nestjs-modules/mailer)                             |
+| TD-06 | Request Validation Library          | class-validator + class-transformer             | A (class-validator + class-transformer)                |
+| TD-07 | Error Response Standardization      | Custom Domain Exception Filter                  | A (Custom Domain Exception Filter)                     |
+| TD-08 | Rate Limiting Strategy              | @nestjs/throttler                               | A (@nestjs/throttler)                                  |
+| TD-09 | Refresh Token Format                | Opaque (random bytes)                           | A (JWT)                                                |
+| TD-10 | Channel Nickname & Collision Suffix | Option A (`[a-z0-9_]`, `user_<8>`, pre-check + `_<3>`) | A (`[a-z0-9_]`, `user_<8>`, pre-check + `_<3>`) |
+| TD-11 | Email Confirmation HTTP Method      | Option B (`POST` via frontend)                  | A (`GET /auth/confirm-email?token=<token>`)            |

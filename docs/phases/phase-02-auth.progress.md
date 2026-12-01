@@ -1,7 +1,7 @@
 # Phase 02 — Cadastro, Login e Gerenciamento de Conta — Progress
 
-**Status:** completed
-**SIs:** 13/13 completed
+**Status:** in_progress
+**SIs:** 13/17 completed
 
 ### SI-02.1 — Dependencies, Configuration Namespaces, and Docker Compose
 
@@ -80,6 +80,30 @@
 - **Status:** completed
 - **Tests:** 2 suites passed (64 tests: 1 in `auth.module.integration-spec.ts`, 63 in E2E) — Full Phase 02 verification: 17 unit/integration suites (173 tests), 2 E2E suites (63 tests)
 - **Observations:** Configured `ThrottlerModule.forRoot([{ ttl: AUTH_THROTTLE_TTL_MS, limit: AUTH_THROTTLE_LIMIT }])` (`60_000` ms, `10` req/min) in `AuthModule` and registered `ThrottlerGuard` as `APP_GUARD` before `JwtAuthGuard` so all `/auth/*` routes (including unauthenticated `POST /auth/logout`) enforce per-IP rate limiting prior to JWT verification. Decorated `AppController` and test-only `TestProtectedController` with `@SkipThrottle()` so non-auth routes remain exempt even with global `APP_GUARD` binding. Compared against commit `03d1f617`, preserved `ThrottlerGuard`-first `APP_GUARD` ordering, single-app `throttlerStorage.onApplicationShutdown()` reset in `beforeEach` over `.storage.clear()` (which leaves `hitExpirations` dirty in `@nestjs/throttler@6.8.0`), and split/expanded E2E tests for single-scenario isolation (`GET /` vs `GET /test-protected/me`), authenticated `POST /auth/logout` throttling, `X-Forwarded-For` spoof resistance with `trust proxy` disabled, and per-IP tracking. Context7 verification: `@nestjs/throttler@^6.8.0` exact `v6.8.0` docs (`ThrottlerModule.forRoot`, `APP_GUARD`, `ThrottlerGuard`, `@SkipThrottle()`, `ThrottlerStorage`).
+
+### SI-02.14 — Extract ChannelsModule and ChannelsService
+
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-02.15 — Proactive Nickname Collision Pre-Check with Race-Condition Retry in ChannelsService
+
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-02.16 — Automated TypeORM Migration Integration Test
+
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-02.17 — Change Email Confirmation Endpoint from POST to GET with Query Token
+
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
 
 ## Out-of-Scope Tasks
 

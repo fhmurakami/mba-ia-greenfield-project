@@ -394,6 +394,127 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 
 ---
 
+### SI-02.14 — Extract ChannelsModule and ChannelsService
+
+**Description:** Decouple the `Channel` domain from `UsersModule` into an independent `ChannelsModule` with its own entity directory, nickname utility, and `ChannelsService` layer. `UsersService` delegates channel creation to `ChannelsService` inside the user registration transaction.
+
+**Technical actions:**
+
+- Move `Channel` entity to `src/channels/entities/channel.entity.ts` and nickname helpers to `src/channels/nickname.util.ts` (along with their existing specs `src/channels/entities/channel.entity.integration-spec.ts` and `src/channels/nickname.util.spec.ts`), updating imports across `User`, `UsersModule`, `UsersService`, `AuthService`, and test suites
+- Create `src/channels/channels.module.ts` importing `TypeOrmModule.forFeature([Channel])`, providing `ChannelsService`, and exporting `ChannelsService` and `TypeOrmModule`
+- Create `src/channels/channels.service.ts` injecting `Repository<Channel>` with `createForUser(userId: string, emailPrefix: string, manager?: EntityManager): Promise<Channel>` that derives the nickname via `sanitizeNickname(emailPrefix)` and persists the channel (`name = nickname`, `description = null`, `user_id = userId`) using the provided `EntityManager` when running inside an outer transaction
+- Register `ChannelsModule` in `AppModule` imports and import `ChannelsModule` in `UsersModule`, narrowing `UsersModule` to `TypeOrmModule.forFeature([User])` only
+- Refactor `UsersService` (`src/users/users.service.ts`) to inject `ChannelsService` instead of `Repository<Channel>` and delegate channel creation inside `createUserWithChannel`'s `dataSource.transaction()` by passing the active `EntityManager` to `channelsService.createForUser(savedUser.id, emailPrefix, txManager)`
+
+**Tests:**
+
+| File                                                        | Layer       | Verifies                                                                                                           |
+| ----------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `src/channels/channels.module.integration-spec.ts`          | Integration | `ChannelsModule` compiles with `TypeOrmModule.forFeature([Channel])` and exports `ChannelsService`                 |
+| `src/channels/entities/channel.entity.integration-spec.ts`  | Integration | Relocated `Channel` entity unique nickname constraint, max length, nullable description, and `User` relation       |
+| `src/channels/nickname.util.spec.ts`                        | Unit        | Relocated `sanitizeNickname` and `appendRandomSuffix` sanitization, fallback, truncation, and suffix rules         |
+| `src/users/users.service.spec.ts`                           | Unit        | `UsersService.createUserWithChannel` delegates to `ChannelsService.createForUser` passing transactional manager    |
+| `src/users/users.service.integration-spec.ts`               | Integration | Atomic user + channel creation through `UsersService` → `ChannelsService`, rolling back user if channel fails      |
+
+**Dependencies:** SI-02.6
+
+**Acceptance criteria:**
+
+- `ChannelsModule` compiles independently without importing `UsersModule` and exports `ChannelsService`
+- `UsersModule` registers only `User` in `TypeOrmModule.forFeature` and delegates channel persistence exclusively through `ChannelsService`
+- Creating a user with channel remains atomic — if channel creation fails, no user row is persisted in PostgreSQL
+- `POST /auth/register` continues to create the user and linked channel with identical HTTP response and persistence behavior
+
+---
+
+### SI-02.15 — Proactive Nickname Collision Pre-Check with Race-Condition Retry in ChannelsService
+
+**Description:** Update `ChannelsService.createForUser` to proactively check nickname availability before inserting (avoiding avoidable PostgreSQL unique-constraint violations), while preserving savepoint-based retries on `23505` unique violations to safely handle concurrent race conditions (per updated TD-10).
+
+**Technical actions:**
+
+- Implement a candidate nickname resolution loop in `ChannelsService.createForUser` that checks existence via `existsBy({ nickname: candidateNickname })` (using `txManager.getRepository(Channel)` when `manager` is provided, or `channelRepository` otherwise) before attempting `INSERT`, generating `appendRandomSuffix(baseNickname)` whenever the candidate already exists
+- Wrap the `INSERT` step in a nested savepoint (`txManager.transaction(...)` when running inside an outer transaction) that catches PostgreSQL `23505` unique-constraint violations on `(nickname)=` caused by concurrent signups and retries with a newly generated `appendRandomSuffix(baseNickname)`
+- Bound total collision retries (base attempt + up to 5 retries across pre-check and `23505` fallback) and throw an error if a unique nickname cannot be persisted within the limit so the outer transaction rolls back cleanly
+- Keep `UsersService.createUserWithChannel` free of nickname sanitization, collision checks, and `23505` nickname error handling (retaining only user `23505` `(email)=` → `EmailAlreadyExistsException` translation)
+
+**Tests:**
+
+| File                                                | Layer       | Verifies                                                                                                                           |
+| --------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `src/channels/channels.service.spec.ts`             | Unit        | Pre-checks existing nickname via `existsBy` before `save`, retries on `23505` race condition, rethrows non-nickname errors, max retries |
+| `src/channels/channels.service.integration-spec.ts` | Integration | Real PostgreSQL: persists sanitized nickname, resolves pre-existing collision without triggering `23505`, recovers from concurrent `23505` inside savepoint |
+| `src/users/users.service.integration-spec.ts`       | Integration | Atomic user + channel creation handles colliding email prefixes via `ChannelsService` and rolls back user on channel failure       |
+
+**Dependencies:** SI-02.14
+
+**Acceptance criteria:**
+
+- When a derived nickname already exists in `channels`, creating a channel picks an available suffixed nickname (`<base>_<3 chars>`) before executing `INSERT`, without triggering a unique-constraint error
+- When concurrent creations race past the pre-check and `INSERT` fails with a PostgreSQL `23505` violation on `nickname`, `ChannelsService` retries inside a savepoint and persists a unique suffixed nickname without aborting the outer user transaction
+- Non-nickname database errors during channel creation propagate immediately and roll back the outer user transaction so no orphaned user row is persisted
+- Exhausting the maximum retry limit fails channel creation and rolls back the outer user transaction
+
+---
+
+### SI-02.16 — Automated TypeORM Migration Integration Test
+
+**Description:** Add an automated integration test suite that runs all TypeORM migrations up, verifies created schema objects, reverts every migration cleanly, and re-applies them against an isolated temporary PostgreSQL database without affecting the main `streamtube` database.
+
+**Technical actions:**
+
+- Create `src/database/migrations.integration-spec.ts` connecting to the PostgreSQL `db` service's maintenance database (`postgres`) via `databaseConfig()`, creating a uniquely named temporary database (`streamtube_migrations_test_<suffix>`) with `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` in `beforeAll`, and dropping the temporary database (terminating residual connections if needed) in `afterAll`
+- Instantiate an isolated TypeORM `DataSource` targeting the temporary database with `migrations: ['src/database/migrations/*.ts']` and `synchronize: false`
+- Run `dataSource.runMigrations()` and verify via `information_schema` / `pg_indexes` / `pg_type` queries that all expected tables (`users`, `channels`, `refresh_tokens`, `verification_tokens`, `migrations`), unique constraints, foreign keys, indexes, and the `verification_tokens_type_enum` type exist
+- Revert every applied migration via `dataSource.undoLastMigration()`, verify all domain tables and `verification_tokens_type_enum` are dropped cleanly, and run `dataSource.runMigrations()` a second time to verify repeatable up → down → up execution
+
+**Tests:**
+
+| File                                            | Layer       | Verifies                                                                                                                           |
+| ----------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `src/database/migrations.integration-spec.ts`   | Integration | Executes `runMigrations()`, validates tables/constraints/indexes/enum, reverts via `undoLastMigration()`, and re-applies cleanly in an isolated temp DB |
+
+**Dependencies:** SI-02.4
+
+**Acceptance criteria:**
+
+- Running all migrations on a fresh temporary PostgreSQL database creates `users`, `channels`, `refresh_tokens`, and `verification_tokens` along with their unique constraints, foreign keys, indexes, and `verification_tokens_type_enum`
+- Reverting all applied migrations via `undoLastMigration()` drops all domain tables, indexes, foreign keys, and custom enum types cleanly with zero leftover schema objects
+- Re-running all migrations after full revert succeeds cleanly (repeatable up → down → up lifecycle)
+- The main development database (`streamtube`) and its schema/data remain completely untouched by the test
+
+---
+
+### SI-02.17 — Change Email Confirmation Endpoint from POST to GET with Query Token
+
+**Description:** Change the email confirmation endpoint from `POST /auth/confirm-email` (JSON body) to `GET /auth/confirm-email?token=<token>` (query parameter validated by `ConfirmEmailDto`) so clicking the confirmation link in the email works directly in the browser (per TD-11).
+
+**Technical actions:**
+
+- Update `AuthController.confirmEmail` in `src/auth/auth.controller.ts` from `@Post('confirm-email')` with `@Body() dto: ConfirmEmailDto` to `@Get('confirm-email')` with `@Query() dto: ConfirmEmailDto`, preserving `@Public()` and `@HttpCode(HttpStatus.NO_CONTENT)`
+- Verify `ConfirmEmailDto` (`@IsString() @IsNotEmpty() token`) is validated by the global `ValidationPipe` (`whitelist: true, forbidNonWhitelisted: true, transform: true`) on query parameters — rejecting missing, empty, or unknown query parameters with `400 VALIDATION_ERROR`
+- Update `test/auth.e2e-spec.ts` (including the shared `registerAndConfirmUser` helper and the `confirm-email` describe block) to call `GET /auth/confirm-email?token=<token>` and verify `204`, `401 INVALID_TOKEN`, `401 TOKEN_EXPIRED`, `400 VALIDATION_ERROR` (missing, empty, and unknown query params), and `@Public()` access with an expired `Authorization` header
+- Update `nestjs-project/api.http` to call `GET {{baseUrl}}/auth/confirm-email?token={{confirmationToken}}` without a JSON body
+
+**Tests:**
+
+| File                    | Layer | Verifies                                                                                                                                   |
+| ----------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `test/auth.e2e-spec.ts` | E2E   | `GET /auth/confirm-email?token=...` returns `204` on valid token, `401` on invalid/used/expired token, `400` on invalid/missing/extra query params |
+
+**Dependencies:** SI-02.7, SI-02.9, SI-02.13
+
+**Acceptance criteria:**
+
+- `GET /auth/confirm-email?token=<valid_token>` returns `204` with no response body — the user's `is_confirmed` becomes `true` and subsequent requests with the same token return `401` with `INVALID_TOKEN`
+- `GET /auth/confirm-email?token=<unknown_or_used_token>` returns `401` with `INVALID_TOKEN`
+- `GET /auth/confirm-email?token=<expired_token>` returns `401` with `TOKEN_EXPIRED`
+- `GET /auth/confirm-email` (missing `token`), `GET /auth/confirm-email?token=` (empty `token`), and requests with unknown query parameters return `400` with `VALIDATION_ERROR`
+- The confirmation link generated by `MailService.sendConfirmationEmail` (`${APP_URL}/auth/confirm-email?token=<token>`) directly matches the `GET /auth/confirm-email` endpoint
+- `POST /auth/reset-password` remains unchanged (`POST` with `{ token, new_password }` in the JSON body)
+
+---
+
 ## Technical Specifications
 
 ### Data Model
@@ -484,13 +605,9 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 
 ---
 
-#### POST /auth/confirm-email (SI-02.7)
+#### GET /auth/confirm-email (SI-02.7, updated in SI-02.17)
 
-**Request headers:**
-
-- Content-Type: application/json
-
-**Request body:**
+**Query parameters:**
 
 - token: string, required — the raw hex token from the confirmation email
 
@@ -500,7 +617,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 
 - 401 INVALID_TOKEN: when the token is not found or already used
 - 401 TOKEN_EXPIRED: when the token has expired
-- 400 validation error: when the request body fails schema validation
+- 400 validation error: when query parameters fail schema validation (missing, empty, or unknown query params)
 
 ---
 
@@ -635,7 +752,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 | Endpoint                       | Public | Authenticated | Notes                                |
 | ------------------------------ | ------ | ------------- | ------------------------------------ |
 | POST /auth/register            | ✓      |               |                                      |
-| POST /auth/confirm-email       | ✓      |               |                                      |
+| GET /auth/confirm-email        | ✓      |               | Token passed via query parameter (SI-02.17) |
 | POST /auth/resend-confirmation | ✓      |               |                                      |
 | POST /auth/login               | ✓      |               |                                      |
 | POST /auth/refresh             | ✓      |               | Uses refresh token, not access token |
@@ -660,8 +777,8 @@ The `error` field carries the domain error code from the catalog (e.g., `"EMAIL_
 | EMAIL_ALREADY_EXISTS | 409  | Email is already registered                 | POST /auth/register with an email that exists in users table                                                      |
 | INVALID_CREDENTIALS  | 401  | Invalid email or password                   | POST /auth/login with unknown email OR wrong password (same code for both — do not reveal which)                  |
 | EMAIL_NOT_CONFIRMED  | 403  | Email not confirmed                         | POST /auth/login when user's `is_confirmed = false`                                                               |
-| INVALID_TOKEN        | 401  | Invalid or already used token               | POST /auth/confirm-email, /auth/reset-password, or /auth/refresh with a token not found in DB or already consumed |
-| TOKEN_EXPIRED        | 401  | Token has expired                           | POST /auth/confirm-email, /auth/reset-password, or /auth/refresh with an expired token                            |
+| INVALID_TOKEN        | 401  | Invalid or already used token               | GET /auth/confirm-email, POST /auth/reset-password, or POST /auth/refresh with a token not found in DB or already consumed |
+| TOKEN_EXPIRED        | 401  | Token has expired                           | GET /auth/confirm-email, POST /auth/reset-password, or POST /auth/refresh with an expired token                            |
 | TOKEN_REUSE_DETECTED | 401  | Token reuse detected — all sessions revoked | POST /auth/refresh with an already-revoked refresh token beyond the 10s grace period                              |
 
 ---
@@ -673,17 +790,23 @@ SI-02.1 (no deps)
 ├── SI-02.2
 ├── SI-02.3
 │   └── SI-02.4
+│       └── SI-02.16
 └── SI-02.5
 
 SI-02.2 + SI-02.3 + SI-02.4 + SI-02.5
 └── SI-02.6
-    └── SI-02.7
+    ├── SI-02.7
+    └── SI-02.14
+        └── SI-02.15
 
 SI-02.6 + SI-02.7
 └── SI-02.8
     ├── SI-02.9
     ├── SI-02.10
     └── SI-02.13
+
+SI-02.7 + SI-02.9 + SI-02.13
+└── SI-02.17
 
 SI-02.9 + SI-02.10
 └── SI-02.11
@@ -692,7 +815,7 @@ SI-02.7 + SI-02.10
 └── SI-02.12
 ```
 
-Linearized implementation order: SI-02.1 → SI-02.2, SI-02.3, SI-02.5 (parallel) → SI-02.4 → SI-02.6 → SI-02.7 → SI-02.8 → SI-02.9, SI-02.10, SI-02.13 (parallel) → SI-02.11 → SI-02.12
+Linearized implementation order: SI-02.1 → SI-02.2, SI-02.3, SI-02.5 (parallel) → SI-02.4 → SI-02.6 → SI-02.7 → SI-02.8 → SI-02.9, SI-02.10, SI-02.13 (parallel) → SI-02.11 → SI-02.12 → SI-02.14 → SI-02.15, SI-02.16, SI-02.17 (parallel)
 
 ## Deliverables
 
@@ -708,7 +831,11 @@ Linearized implementation order: SI-02.1 → SI-02.2, SI-02.3, SI-02.5 (parallel
 - [x] Global ValidationPipe with whitelist and transform
 - [x] Mailpit service in Docker Compose for local email testing
 - [x] Email templates (confirmation, password reset) via Handlebars
-- [x] All SI tests pass (`docker compose exec nestjs-api npm test`)
-- [x] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
-- [x] Type/compilation check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
-- [x] Project builds successfully (`docker compose exec nestjs-api npm run build`)
+- [ ] Independent `ChannelsModule` and `ChannelsService` decoupled from `UsersModule` (`SI-02.14`)
+- [ ] Proactive nickname availability pre-check with savepoint retry fallback on `23505` race conditions (`SI-02.15`)
+- [ ] Automated TypeORM migration up/down/up integration test in an isolated temporary database (`SI-02.16`)
+- [ ] Email confirmation exposed via `GET /auth/confirm-email?token=<token>` matching the confirmation email link (`SI-02.17`)
+- [ ] All SI tests pass (`docker compose exec nestjs-api npm test`)
+- [ ] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
+- [ ] Type/compilation check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
+- [ ] Project builds successfully (`docker compose exec nestjs-api npm run build`)
