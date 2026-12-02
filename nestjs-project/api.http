@@ -51,6 +51,10 @@ Content-Type: application/json
   "password": "{{password}}"
 }
 
+### 3b. Dados do Usuario Autenticado
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{login.response.body.$.access_token}}
+
 ### 4. Refresh Token Rotation (reusa refresh_token capturado de login e captura o novo par)
 # @name refresh
 POST {{baseUrl}}/auth/refresh

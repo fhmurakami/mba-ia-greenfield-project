@@ -66,6 +66,14 @@ export class AuthController {
     await this.authService.logout(userId);
   }
 
+  @Get('me')
+  me(@CurrentUser() user: { sub: string; email: string }): {
+    id: string;
+    email: string;
+  } {
+    return { id: user.sub, email: user.email };
+  }
+
   @Public()
   @Post('forgot-password')
   @HttpCode(HttpStatus.NO_CONTENT)
