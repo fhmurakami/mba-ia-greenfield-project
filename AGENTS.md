@@ -10,7 +10,7 @@ More info in the project overview: [docs/project-plan.md](docs/project-plan.md)
 
 This is a monorepo with two main areas:
 
-- `nestjs-project/` — Backend API (NestJS 11, TypeScript, Express). Contains modules for users, channels, videos, comments, etc.
+- `nestjs-project/` — Backend API (NestJS 11, TypeScript, Express). Contains modules for users, channels, videos, comments, etc. **Always read [nestjs-project/AGENTS.md](nestjs-project/AGENTS.md) before running commands or modifying files in `nestjs-project/`.**
 - `docs/` — Project documentation, architecture diagrams, and planning.
 - `nextjs-project/` (Next.js) — not yet initialized
 
@@ -24,26 +24,38 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
 - **Object Storage** (S3/MinIO) → video files and thumbnails
 - **Message Queue** (TBD) → video processing job queue
-- **Email Service** (SMTP) → account confirmation and password recovery
+- **Email Service** (SMTP / Mailpit in dev) → account confirmation and password recovery
 
-## Docker Networking
+## Docker Networking & Environment Variables
 
-This project runs entirely in Docker containers. When configuring connections between services (database, cache, queue, etc.), **always use the Docker Compose service name** as the host — never `localhost` or `127.0.0.1`.
+This project runs entirely in Docker containers. When configuring connections between services (database, cache, queue, mail, etc.), **always use the Docker Compose service name** as the host — never `localhost` or `127.0.0.1`.
 
-Inside a container, `localhost` refers to the container itself, not the host machine or other containers. Services communicate through the Docker Compose network using their service names (e.g., `db`, `nestjs-api`).
+Inside a container, `localhost` refers to the container itself, not the host machine or other containers.
 
-- **Correct:** `DB_HOST=db` (the Compose service name)
-- **Wrong:** `DB_HOST=localhost`
-
-This applies to all environment variables, configuration files, and code that references service hosts.
+- **Container-to-container (`DB_HOST`, `MAIL_HOST`, queue, storage):** use the Compose service name (`db`, `mailpit`, `nestjs-api`) across `.env`, `.env.example`, config defaults, and tests.
+- **Host/browser-facing URLs (`curl`, host MCP tools, clickable email links via `APP_URL` in local dev):** use `localhost` with the published host port (e.g., `http://localhost:3000`, `http://localhost:8025`).
+- **Correct:** `DB_HOST=db`, `MAIL_HOST=mailpit` (Compose service names)
+- **Wrong:** `DB_HOST=localhost`, `MAIL_HOST=localhost`
+- **Single source of truth for env vars:** keep application environment variables in `.env` (with safe dev defaults tracked in `.env.example`), read directly by the application via the mounted workspace volume — do not duplicate them under `environment:` or `env_file:` in `compose.yaml`.
 
 ## Working Principles
 
-- **Single Responsibility:** each module, service, and function should have a clear, focused responsibility.
+- **Single Responsibility:** each module, service, and function should have a clear, focused responsibility. Re-evaluate adherence at every step — when a module starts owning logic or entities that belong to another domain (e.g., a service creating or managing an entity from another domain), extract it immediately into the proper module instead of deferring to a later corrective task.
 - **Type Safety:** Strict TypeScript usage across all layers.
 - **Testing:** Strong emphasis on pyramid testing at all levels to ensure reliability and maintainability.
 - **Code Quality:** Use ESLint and Prettier for consistent code style. Code reviews should focus on readability, maintainability, and adherence to best practices.
 - **Documentation:** Comprehensive docs for architecture, setup, and troubleshooting in `docs/`.
+
+## Definition of Done (Technical)
+
+A change is only considered complete when **all** of the following pass:
+
+1. The relevant test suites pass (unit, integration, and E2E affected by the change).
+2. The full test suite passes before finishing the task (`npm test` and `npm run test:e2e`, executed sequentially).
+3. TypeScript compiles cleanly: `npx tsc --noEmit` exits with code `0` — never leave type or compilation errors as debt for future tasks.
+4. Lint passes cleanly: `npm run lint`.
+
+If any check fails, fix the underlying issue before declaring completion.
 
 ## Git Conventions
 
@@ -54,10 +66,6 @@ This applies to all environment variables, configuration files, and code that re
   - `main` — stable, production-ready code
   - `dev` — integration branch; all feature/bugfix/hotfix branches start from `dev` and merge back into `dev`
   - When `dev` is stable, it is merged into `main`
-
-## Testing Policy
-
-Every change must be tested. During development, run only the tests related to the modified code. Before finishing, always run the full test suite to ensure nothing is broken.
 
 ## Scope Limits
 
@@ -92,4 +100,8 @@ Skip documentation lookup only for trivial operations such as:
 - Simple CRUD using established project patterns
 
 If a library is involved and there is uncertainty, documentation lookup is mandatory.
-If the documentation returned does not match the installed version, flag the discrepancy before proceeding.
+Always verify the exact installed version (`package-lock.json` or `node_modules/<pkg>/package.json`), not only the semver range in `package.json`.
+If Context7 only serves a nearby version (e.g., minor/patch drift), cross-check signatures against the installed `.d.ts` type definitions in `node_modules`:
+
+- If signatures and behavior match, note the version checked concisely and proceed.
+- If there is a breaking change or API mismatch, stop and flag the discrepancy before proceeding.

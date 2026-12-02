@@ -61,23 +61,22 @@ NestJS's DI container makes testing natural — `Test.createTestingModule()` let
 
 When implementing a new feature, use this checklist to ensure all artifacts have appropriate test coverage:
 
-| Artifact created                                | Required tests                                               | Guide                       |
-| ----------------------------------------------- | ------------------------------------------------------------ | --------------------------- |
-| Entity (`*.entity.ts`)                          | Integration: constraints, defaults, `select: false`          | `artifacts/entities.md`     |
-| Service with branching + DB                     | Unit: branch logic (mock repo) + Integration: DB contract    | `artifacts/services.md`     |
-| Service with DB only (no branching)             | Integration: DB contract                                     | `artifacts/services.md`     |
-| Service with configured lib (JWT, cache)        | Unit: real lib with test config                              | `artifacts/services.md`     |
-| Service with side-effect dep (email, storage)   | Integration: real capture service (Mailpit) or local adapter | `artifacts/services.md`     |
-| Module with configured imports                  | Unit: compilation test                                       | `artifacts/modules.md`      |
-| Controller                                      | E2E only — do NOT write unit tests                           | `artifacts/controllers.md`  |
-| DTO                                             | E2E: one validation wiring test per endpoint                 | `artifacts/dtos.md`         |
-| Guard (delegates to service for business logic) | E2E + Unit if complex internal logic                         | `artifacts/guards.md`       |
-| Guard (simple, delegates to Passport)           | E2E only                                                     | `artifacts/guards.md`       |
-| Strategy (Passport)                             | E2E via guard                                                | `artifacts/strategies.md`   |
-| Pipe (custom transformation/validation)         | Unit                                                         | `artifacts/pipes.md`        |
-| Interceptor (response transform, logging)       | Unit and/or E2E                                              | `artifacts/interceptors.md` |
-| Exception Filter                                | Unit + E2E                                                   | `artifacts/filters.md`      |
-| Middleware                                      | E2E                                                          | `artifacts/middleware.md`   |
+| Artifact created                                | Required tests                                                                                    | Guide                       |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------- |
+| Entity (`*.entity.ts`)                          | Integration (`*.entity.integration-spec.ts`): constraints, defaults, `select: false`              | `artifacts/entities.md`     |
+| Service with branching + DB                     | Unit: branch logic (mock repo) + Integration (`*.integration-spec.ts`): DB contract               | `artifacts/services.md`     |
+| Service with DB only (no branching)             | Integration (`*.integration-spec.ts`): DB contract                                                | `artifacts/services.md`     |
+| Service with configured lib (JWT, cache)        | Unit: real lib with test config                                                                   | `artifacts/services.md`     |
+| Service with side-effect dep (email, storage)   | Integration (`*.integration-spec.ts`): real capture service (Mailpit) or local adapter            | `artifacts/services.md`     |
+| Module with configured imports                  | Compilation test: `*.module.spec.ts` (no DB) or `*.module.integration-spec.ts` (connects to DB)   | `artifacts/modules.md`      |
+| Controller                                      | E2E only — do NOT write unit tests                                                                | `artifacts/controllers.md`  |
+| DTO                                             | E2E: validation wiring test per endpoint (plus `forbidNonWhitelisted` / critical security rules)  | `artifacts/dtos.md`         |
+| Guard (custom `@nestjs/jwt` or service-backed)  | Unit (with real `JwtModule` or mocked service) + E2E                                              | `artifacts/guards.md`       |
+| Strategy (Passport, if ever introduced)         | E2E via guard                                                                                     | `artifacts/strategies.md`   |
+| Pipe (custom transformation/validation)         | Unit                                                                                              | `artifacts/pipes.md`        |
+| Interceptor (response transform, logging)       | Unit and/or E2E                                                                                   | `artifacts/interceptors.md` |
+| Exception Filter                                | Unit + E2E                                                                                        | `artifacts/filters.md`      |
+| Middleware                                      | E2E                                                                                               | `artifacts/middleware.md`   |
 
 **How to use:** After implementing a feature, walk through each row. For each artifact you created or modified, read the corresponding guide and verify the tests exist.
 
@@ -85,20 +84,20 @@ When implementing a new feature, use this checklist to ensure all artifacts have
 
 When creating or modifying an artifact, read the corresponding guide for the complete recipe.
 
-| Artifact Type | Pattern            | Test Layer(s)           | Guide                       |
-| ------------- | ------------------ | ----------------------- | --------------------------- |
-| Entities      | `*.entity.ts`      | Integration (real DB)   | `artifacts/entities.md`     |
-| Services      | `*.service.ts`     | Unit and/or Integration | `artifacts/services.md`     |
-| Modules       | `*.module.ts`      | Unit (compilation)      | `artifacts/modules.md`      |
-| Controllers   | `*.controller.ts`  | E2E only                | `artifacts/controllers.md`  |
-| DTOs          | `*.dto.ts`         | E2E (validation wiring) | `artifacts/dtos.md`         |
-| Guards        | `*.guard.ts`       | E2E or Unit+E2E         | `artifacts/guards.md`       |
-| Strategies    | `*.strategy.ts`    | E2E (via guard)         | `artifacts/strategies.md`   |
-| Pipes         | `*.pipe.ts`        | Unit                    | `artifacts/pipes.md`        |
-| Interceptors  | `*.interceptor.ts` | Unit and/or E2E         | `artifacts/interceptors.md` |
-| Filters       | `*.filter.ts`      | Unit + E2E              | `artifacts/filters.md`      |
-| Middleware    | `*.middleware.ts`  | E2E                     | `artifacts/middleware.md`   |
-| Future types  | —                  | —                       | `artifacts/future-types.md` |
+| Artifact Type | Pattern            | Test Layer(s)                         | Guide                       |
+| ------------- | ------------------ | ------------------------------------- | --------------------------- |
+| Entities      | `*.entity.ts`      | Integration (real DB)                 | `artifacts/entities.md`     |
+| Services      | `*.service.ts`     | Unit and/or Integration               | `artifacts/services.md`     |
+| Modules       | `*.module.ts`      | Unit or Integration (compilation)     | `artifacts/modules.md`      |
+| Controllers   | `*.controller.ts`  | E2E only                              | `artifacts/controllers.md`  |
+| DTOs          | `*.dto.ts`         | E2E (validation wiring)               | `artifacts/dtos.md`         |
+| Guards        | `*.guard.ts`       | E2E or Unit+E2E                       | `artifacts/guards.md`       |
+| Strategies    | `*.strategy.ts`    | E2E (if Passport is ever introduced)  | `artifacts/strategies.md`   |
+| Pipes         | `*.pipe.ts`        | Unit                                  | `artifacts/pipes.md`        |
+| Interceptors  | `*.interceptor.ts` | Unit and/or E2E                       | `artifacts/interceptors.md` |
+| Filters       | `*.filter.ts`      | Unit + E2E                            | `artifacts/filters.md`      |
+| Middleware    | `*.middleware.ts`  | E2E                                   | `artifacts/middleware.md`   |
+| Future types  | —                  | —                                     | `artifacts/future-types.md` |
 
 ## 5. Anti-patterns — Do NOT Do This
 
@@ -106,13 +105,14 @@ When creating or modifying an artifact, read the corresponding guide for the com
 - ❌ **Mock configured libs** (JwtService, CacheManager, ThrottlerGuard) — use real instances with test config; mocking hides configuration bugs (§1)
 - ❌ **Skip integration tests for services with DB access** — unit tests with mocked repos don't prove queries are correct (see `artifacts/services.md`)
 - ❌ **Skip module compilation tests** — TypeScript catches type errors but cannot catch DI wiring errors; a missing import only fails at runtime (see `artifacts/modules.md`)
-- ❌ **Use `repository.delete({})` for cleanup** — throws on empty criteria; use `dataSource.query('DELETE FROM table')` or `repository.clear()` (see `references/gotchas.md`)
+- ❌ **Use `repository.delete({})` or ad-hoc `DELETE FROM` for cleanup** — `repository.delete({})` throws on empty criteria; use `clearTestTables(dataSource)` from `test/create-test-data-source.ts` (see `references/gotchas.md`)
 - ❌ **Write mirror tests** — assertions that copy the implementation's return value prove nothing (§2)
 - ❌ **Forget `afterAll(() => app.close())`** — causes Jest to hang on open handles (see `references/gotchas.md`)
 - ❌ **Mock owned services' internals** — mock at the boundary (the injected service), not internal methods; if you need to mock `private` methods, the unit is too large (see `references/mock-health-rules.md`)
-- ❌ **Skip reproducing `main.ts` global config in E2E** — `Test.createTestingModule()` does NOT execute `main.ts`; global pipes, filters, and interceptors must be applied explicitly (see `references/gotchas.md`)
-- ❌ **Test every DTO rule individually** — one E2E test per endpoint proving `ValidationPipe` rejects bad input is enough; don't test `class-validator` internals (see `artifacts/dtos.md`)
-- ❌ **Throw NestJS HTTP exceptions from services** — services throw domain exceptions; exception filters map them to HTTP responses (see `artifacts/filters.md`)
+- ❌ **Duplicate `useGlobalPipes` / `useGlobalFilters` in E2E instead of `configureApp(app)`** — `Test.createTestingModule()` does NOT execute `main.ts`; always call `configureApp(app)` from `src/common/configure-app.ts` in E2E `beforeAll` (see `references/gotchas.md`)
+- ❌ **Reset throttler state with `.storage.clear()` in E2E** — leaves `hitExpirations` dirty in `@nestjs/throttler`; call `throttlerStorage.onApplicationShutdown()` in `beforeEach` (see `references/gotchas.md`)
+- ❌ **Test every DTO rule individually** — one E2E test per endpoint proving `ValidationPipe` rejects bad input (plus security-critical bounds) is enough; don't test `class-validator` internals (see `artifacts/dtos.md`)
+- ❌ **Throw NestJS HTTP exceptions from services** — services throw `DomainException` subclasses; exception filters map them to `{ statusCode, error, message }` HTTP responses (see `artifacts/filters.md`)
 
 ## 6. E2E Terminology Note
 

@@ -4,126 +4,64 @@
 
 ## What to test
 
-- **Branch logic** — conditionals, permission checks, state transitions, validation rules
-- **Database contracts** — queries return expected results, constraints are respected, transactions work
-- **External system contracts** — storage uploads succeed, emails are sent via Mailpit, queue jobs are published
-- **Configured lib behavior** — JWT tokens encode correct claims, cache TTL works, throttle limits apply
-- **Error paths** — service throws correct domain exceptions for invalid states, missing resources, duplicates
+- **Branch logic & invariants** — conditional flows, state transitions, anti-enumeration rules, compensation on failure, concurrency/race handling
+- **Database contracts** — TypeORM queries, `select: false` inclusion (`addSelect`), atomic conditional updates (`IsNull()`), transactions, and nested savepoints against real PostgreSQL
+- **External system contracts** — real SMTP delivery & HTML template rendering via Mailpit (`test/mailpit.ts`), storage adapters, queue publishing
+- **Configured lib behavior** — real `JwtModule` token signing/verification/expiration claims and real `argon2` hashing/verification
+- **Domain error paths** — throwing the exact `DomainException` subclass (`EmailAlreadyExistsException`, `InvalidCredentialsException`, `InvalidTokenException`, `TokenExpiredException`, `TokenReuseDetectedException`)
 
 ## Layer assignment
 
-Services are the most varied artifact type. The test layer depends on the service's characteristics:
+| Scenario                                    | Unit (`*.spec.ts`)              | Integration (`*.integration-spec.ts`) | Why                                                                           |
+| ------------------------------------------- | ------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------- |
+| Branching logic only (no system boundary)   | ✅ mock owned services          | —                                     | Logic can be proven in isolation                                              |
+| DB access only (no branching)               | —                               | ✅ real PostgreSQL                    | The DB query/constraint contract IS the behavior                              |
+| Branching + DB access                       | ✅ mock repo/owned services     | ✅ real PostgreSQL                    | Unit proves branches/races; integration proves real SQL & transactions        |
+| Configured lib (JWT, Argon2)                | ✅ real lib with test config    | ✅ (when combined with DB)            | Mocking hides config/secret/digest bugs                                       |
+| Side-effect dep (Mailpit SMTP, storage)     | ✅ (mock in callers' unit test) | ✅ real capture service               | Mailpit captures real SMTP (`test/mailpit.ts`)                                |
+| Pure delegation (no branching, no boundary) | —                               | —                                     | Skip — no testable behavior                                                   |
 
-| Scenario                                    | Unit                            | Integration               | Why                                                                           |
-| ------------------------------------------- | ------------------------------- | ------------------------- | ----------------------------------------------------------------------------- |
-| Branching logic only (no system boundary)   | ✅ mock owned services          | —                         | Logic can be proven in isolation                                              |
-| DB access only (no branching)               | —                               | ✅ real DB                | No logic to unit-test; the DB contract IS the behavior                        |
-| Branching + DB access                       | ✅ mock repo (test branches)    | ✅ real DB (test queries) | Unit proves logic; integration proves queries — neither substitutes the other |
-| Configured lib (JWT, cache, throttle)       | ✅ real lib with test config    | —                         | Mocking hides config bugs; use real lib with test-safe values                 |
-| Side-effect dep (email, storage)            | —                               | ✅ real capture service   | Mailpit captures SMTP; local filesystem for storage                           |
-| Branching + side-effect dep                 | ✅ mock the dep (test branches) | ✅ real capture service   | Both layers needed                                                            |
-| Pure delegation (no branching, no boundary) | —                               | —                         | Skip — no testable behavior                                                   |
+## Setup pattern — Unit test (`*.service.spec.ts`)
 
-**Critical rule:** A unit test that mocks a repository does NOT prove the query is correct. If a service accesses the database, it needs an integration test with a real DB — regardless of whether it also has a unit test.
+- Mock **owned services** (`UsersService`, `MailService`) and TypeORM repositories at the boundary via `useValue`
+- Use **real** `JwtModule.register(...)` and **real** `argon2` (never mock `argon2`)
+- Inject typed config namespaces via `{ provide: authConfig.KEY, useValue: { ... } }`
 
-## Setup pattern — Unit test (branching logic)
+## Setup pattern — Integration test (`*.service.integration-spec.ts`)
 
-```typescript
-// auth.service.spec.ts
-import { Test, TestingModule } from "@nestjs/testing";
-import { AuthService } from "./auth.service";
-import { UsersService } from "../users/users.service";
-import { JwtModule } from "@nestjs/jwt";
-
-describe("AuthService (unit)", () => {
-  let authService: AuthService;
-  let usersService: jest.Mocked<Partial<UsersService>>;
-
-  beforeAll(async () => {
-    usersService = {
-      findByEmail: jest.fn(),
-      create: jest.fn(),
-    };
-
-    const module: TestingModule = await Test.createTestingModule({
-      imports: [
-        JwtModule.register({
-          secret: "test-secret",
-          signOptions: { expiresIn: "1h" },
-        }),
-      ],
-      providers: [
-        AuthService,
-        { provide: UsersService, useValue: usersService },
-      ],
-    }).compile();
-
-    authService = module.get(AuthService);
-  });
-
-  it("should throw when user not found", async () => {
-    usersService.findByEmail.mockResolvedValue(null);
-
-    await expect(
-      authService.login("no@user.com", "pass"),
-    ).rejects.toThrow(/* domain exception */);
-  });
-
-  it("should throw when password is invalid", async () => {
-    usersService.findByEmail.mockResolvedValue({
-      id: "1",
-      email: "user@test.com",
-      password: "hashed",
-    } as any);
-
-    await expect(
-      authService.login("user@test.com", "wrong"),
-    ).rejects.toThrow(/* domain exception */);
-  });
-});
-```
-
-**Key points:**
-
-- Mock **owned services** (`UsersService`) with `useValue` — they have their own tests
-- Use **real** `JwtModule` with test config — it's a configured lib; mocking hides config bugs
-- Test each branch: success path, not found, invalid credentials, duplicate, etc.
-- Mock return values with `jest.fn().mockResolvedValue()`
-
-## Setup pattern — Integration test (DB contract)
+Always use `*.service.integration-spec.ts` (hyphenated) with `getTestTypeOrmOptions` and `clearTestTables` from `test/create-test-data-source.ts` (never `localhost` fallbacks or `synchronize: true`):
 
 ```typescript
-// users.service.integration.spec.ts
-import { Test, TestingModule } from "@nestjs/testing";
-import { TypeOrmModule } from "@nestjs/typeorm";
-import { DataSource } from "typeorm";
-import { UsersService } from "./users.service";
-import { User } from "./user.entity";
+// src/users/users.service.integration-spec.ts
+import { Test, TestingModule } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import {
+  clearTestTables,
+  getTestTypeOrmOptions,
+} from '../../test/create-test-data-source';
+import { ChannelsModule } from '../channels/channels.module';
+import { Channel } from '../channels/entities/channel.entity';
+import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
+import { User } from './entities/user.entity';
+import { UsersService } from './users.service';
 
-describe("UsersService (integration)", () => {
+describe('UsersService (integration)', () => {
   let service: UsersService;
   let dataSource: DataSource;
 
   beforeAll(async () => {
-    const module: TestingModule = await Test.createTestingModule({
+    const moduleRef: TestingModule = await Test.createTestingModule({
       imports: [
-        TypeOrmModule.forRoot({
-          type: "postgres",
-          host: process.env.DB_HOST ?? "localhost",
-          port: Number(process.env.DB_PORT ?? 5432),
-          username: process.env.DB_USERNAME ?? "streamtube",
-          password: process.env.DB_PASSWORD ?? "streamtube",
-          database: process.env.DB_DATABASE ?? "streamtube",
-          entities: [User],
-          synchronize: true,
-        }),
+        TypeOrmModule.forRoot(getTestTypeOrmOptions([User, Channel])),
         TypeOrmModule.forFeature([User]),
+        ChannelsModule,
       ],
       providers: [UsersService],
     }).compile();
 
-    service = module.get(UsersService);
-    dataSource = module.get(DataSource);
+    service = moduleRef.get(UsersService);
+    dataSource = moduleRef.get(DataSource);
   });
 
   afterAll(async () => {
@@ -131,50 +69,33 @@ describe("UsersService (integration)", () => {
   });
 
   beforeEach(async () => {
-    await dataSource.query('DELETE FROM "users"');
+    await clearTestTables(dataSource);
   });
 
-  it("should find user by email", async () => {
-    await dataSource.query(
-      `INSERT INTO "users" (email, password) VALUES ($1, $2)`,
-      ["test@example.com", "hashed"],
+  it('should create user with derived channel and normalize email', async () => {
+    const user = await service.createUserWithChannel(
+      '  Creator@Example.com ',
+      'hashed-password',
     );
 
-    const user = await service.findByEmail("test@example.com");
-    expect(user).toBeDefined();
-    expect(user?.email).toBe("test@example.com");
+    expect(user.email).toBe('creator@example.com');
+    expect(user.channel.nickname).toBe('creator');
   });
 
-  it("should throw on duplicate email", async () => {
-    await service.create({ email: "dup@test.com", password: "hashed" });
+  it('should translate duplicate email into EmailAlreadyExistsException', async () => {
+    await service.createUserWithChannel('dup@example.com', 'hashed-password');
 
     await expect(
-      service.create({ email: "dup@test.com", password: "other" }),
-    ).rejects.toThrow();
+      service.createUserWithChannel('DUP@example.com', 'other-hash'),
+    ).rejects.toThrow(EmailAlreadyExistsException);
   });
 });
 ```
 
-**Key points:**
-
-- Use real PostgreSQL via Docker
-- Import `TypeOrmModule.forRoot()` and `TypeOrmModule.forFeature()` in the test module
-- Clean up with `dataSource.query('DELETE FROM "table"')` between tests
-- Test the actual queries the service makes — not mocked return values
-
-## When to skip
-
-- Services that only delegate without branching (e.g., a service that calls `repository.findOneBy()` and returns the result). The integration test for the entity/repository covers this.
-- `AppService.getHello()` — no branching, no system boundary, trivial return value
-
 ## Examples from project
 
-Currently only `AppService` exists (scaffolding — no branching, no DB → skip).
-
-When domain services are created:
-
-- **AuthService** [branching + configured lib (JWT)] → Unit: test login/register/reset branches with mocked UsersService + real JwtModule. Integration: if it directly queries the DB.
-- **UsersService** [DB access + possible branching] → Unit: test branch logic if any (mock repo). Integration: test DB queries with real PostgreSQL.
-- **VideosService** [DB + storage + queue] → Unit: test status transitions, visibility rules (mock deps). Integration: test DB queries, storage uploads (local adapter), queue publishing.
-- **CommentsService** [DB + branching for nesting] → Unit: test nesting depth validation. Integration: test nested comment queries.
-- **ChannelsService** [DB access] → Integration: test slug uniqueness, ownership queries.
+- **Implemented:**
+  - `AuthService` — `src/auth/auth.service.spec.ts` (unit with real `JwtModule` + `argon2`) and `src/auth/auth.service.integration-spec.ts` (real PostgreSQL + Mailpit, `jest.setTimeout(15000)`)
+  - `UsersService` — `src/users/users.service.spec.ts` + `src/users/users.service.integration-spec.ts`
+  - `ChannelsService` — `src/channels/channels.service.spec.ts` + `src/channels/channels.service.integration-spec.ts` (plus pure utility `src/channels/nickname.util.spec.ts`)
+  - `MailService` — `src/mail/mail.service.integration-spec.ts` (real Mailpit SMTP capture)

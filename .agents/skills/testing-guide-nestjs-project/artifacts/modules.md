@@ -4,110 +4,77 @@
 
 ## What to test
 
-- **DI compilation** — the module compiles without missing providers or circular dependencies
-- **Configured import resolution** — `TypeOrmModule.forFeature()`, `JwtModule.register()`, `BullModule.registerQueue()` resolve correctly with all required config
-- **Export availability** — exported providers are accessible to importing modules
+- **DI compilation** — `Test.createTestingModule({ imports: [...] }).compile()` resolves every provider without missing imports or circular dependencies
+- **Configured import resolution** — `TypeOrmModule.forFeature()`, `JwtModule.registerAsync()`, `ThrottlerModule.forRootAsync()`, `MailerModule.forRootAsync()` resolve cleanly with global `ConfigModule`
+- **Export encapsulation** — exported services (`UsersService`, `ChannelsService`, `AuthService`) are resolvable, while internal `Repository<Entity>` tokens remain private to the module
 
-## Layer assignment
+## Layer assignment & file naming
 
-| Scenario                                                             | Layer                       | Why                                                                                            |
-| -------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------- |
-| Module with configured imports (TypeORM, JWT, Bull, Throttler, etc.) | **Unit** (compilation test) | DI wiring errors are runtime-only; TypeScript cannot catch missing imports                     |
-| Simple module with only local providers and no configured imports    | **Skip**                    | If the module only registers plain services/controllers, DI errors will surface in other tests |
+| Scenario                                                                          | File Pattern                    | Why                                                                                 |
+| --------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------- |
+| Module with configured imports that do **not** connect to PostgreSQL              | `*.module.spec.ts`              | Pure DI resolution (e.g., `mail.module.spec.ts`)                                    |
+| Module importing `TypeOrmModule` or DB-backed domain modules                      | `*.module.integration-spec.ts`  | `.compile()` initializes PostgreSQL connections; runs serially with `maxWorkers: 1` |
+| Trivial module with no configured imports (or `AppModule`, covered by E2E suites) | **Skip**                        | DI errors surface immediately in service or E2E tests                               |
 
-**Critical:** Module compilation tests are NOT wiring tests. They verify that the DI container can resolve all dependencies — a real runtime concern that TypeScript's type system cannot check.
-
-## Setup pattern
-
-```typescript
-// users.module.spec.ts
-import { Test } from "@nestjs/testing";
-import { UsersModule } from "./users.module";
-
-describe("UsersModule", () => {
-  it("should compile successfully", async () => {
-    const module = await Test.createTestingModule({
-      imports: [UsersModule],
-    }).compile();
-
-    expect(module).toBeDefined();
-  });
-});
-```
-
-**For modules with database dependencies** (TypeORM):
+## Setup pattern — Non-DB module (`*.module.spec.ts`)
 
 ```typescript
-// users.module.spec.ts
-import { Test } from "@nestjs/testing";
-import { UsersModule } from "./users.module";
-import { TypeOrmModule } from "@nestjs/typeorm";
-import { User } from "./user.entity";
+// src/mail/mail.module.spec.ts
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import appConfig from '../config/app.config';
+import mailConfig from '../config/mail.config';
+import { MailModule } from './mail.module';
+import { MailService } from './mail.service';
 
-describe("UsersModule", () => {
-  it("should compile successfully", async () => {
-    const module = await Test.createTestingModule({
+describe('MailModule', () => {
+  it('should compile and export MailService', async () => {
+    const moduleRef = await Test.createTestingModule({
       imports: [
-        TypeOrmModule.forRoot({
-          type: "postgres",
-          host: process.env.DB_HOST ?? "localhost",
-          port: Number(process.env.DB_PORT ?? 5432),
-          username: process.env.DB_USERNAME ?? "streamtube",
-          password: process.env.DB_PASSWORD ?? "streamtube",
-          database: process.env.DB_DATABASE ?? "streamtube",
-          entities: [User],
-          synchronize: true,
-        }),
-        UsersModule,
+        ConfigModule.forRoot({ isGlobal: true, load: [appConfig, mailConfig] }),
+        MailModule,
       ],
     }).compile();
 
-    expect(module).toBeDefined();
-    await module.close();
+    expect(moduleRef.get(MailService)).toBeDefined();
+    await moduleRef.close();
   });
 });
 ```
 
-**For modules that import other domain modules:**
+## Setup pattern — DB-connected module (`*.module.integration-spec.ts`)
 
-If `VideosModule` imports `UsersModule` and `ChannelsModule`, the compilation test must include those dependencies. Use `overrideProvider()` to mock providers from imported modules when a full dependency chain is impractical:
+Always use `getTestTypeOrmOptions()` from `test/create-test-data-source.ts` (never `localhost` fallbacks or `synchronize: true`):
 
 ```typescript
-describe("VideosModule", () => {
-  it("should compile successfully", async () => {
-    const module = await Test.createTestingModule({
-      imports: [VideosModule],
-    })
-      .overrideProvider(UsersService)
-      .useValue({})
-      .overrideProvider(ChannelsService)
-      .useValue({})
-      .compile();
+// src/channels/channels.module.integration-spec.ts
+import { Test } from '@nestjs/testing';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { getTestTypeOrmOptions } from '../../test/create-test-data-source';
+import { User } from '../users/entities/user.entity';
+import { ChannelsModule } from './channels.module';
+import { ChannelsService } from './channels.service';
+import { Channel } from './entities/channel.entity';
 
-    expect(module).toBeDefined();
+describe('ChannelsModule', () => {
+  it('should compile and export ChannelsService without leaking Channel repository', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot(getTestTypeOrmOptions([User, Channel])),
+        ChannelsModule,
+      ],
+    }).compile();
+
+    expect(moduleRef.get(ChannelsService)).toBeDefined();
+    await moduleRef.close();
   });
 });
 ```
-
-**Key points:**
-
-- The test only calls `.compile()` and asserts the module is defined — no behavior assertions
-- If compilation fails, the error message tells you exactly which provider is missing
-- Always call `module.close()` in `afterAll` when the module opens connections (DB, queues)
-- For modules with DB dependencies, you need a real or overridden TypeORM root config
-
-## When to skip
-
-- `AppModule` — tested implicitly by every E2E test (E2E tests import `AppModule`)
-- Modules with no configured imports — only plain providers and controllers; DI errors will surface in service/E2E tests
 
 ## Examples from project
 
-Currently only `AppModule` exists (basic, no configured imports — skip).
-
-When domain modules are created, each module with configured imports needs a compilation test:
-
-- **UsersModule** [TypeOrmModule.forFeature([User])] → compilation test
-- **AuthModule** [JwtModule.register(), PassportModule] → compilation test
-- **VideosModule** [TypeOrmModule.forFeature([Video]), BullModule.registerQueue()] → compilation test
-- **ChannelsModule** [TypeOrmModule.forFeature([Channel])] → compilation test
+- **Implemented:**
+  - `src/mail/mail.module.spec.ts` (no PostgreSQL connection)
+  - `src/channels/channels.module.integration-spec.ts` (connects to PostgreSQL)
+  - `src/users/users.module.integration-spec.ts` (connects to PostgreSQL)
+  - `src/auth/auth.module.integration-spec.ts` (connects to PostgreSQL; verifies `JwtModule` + `ThrottlerModule` + `AuthService` exports)

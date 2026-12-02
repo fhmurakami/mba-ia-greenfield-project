@@ -4,47 +4,42 @@
 
 ## What to test
 
-- **Unique constraints** — inserting duplicate values on unique columns must throw
-- **Not-null constraints** — inserting without required columns must throw
-- **Default values** — `@CreateDateColumn()`, `@UpdateDateColumn()`, default column values populate correctly
-- **`select: false` fields** — sensitive fields (passwords, tokens) are excluded from default `find` queries
-- **Cascade behavior** — `cascade: true` on relations propagates saves/deletes as expected
-- **Enum columns** — inserting invalid enum values is rejected by the database
-- **Relation integrity** — foreign key constraints prevent orphaned records; `onDelete` behavior works
-- **Column type mapping** — `jsonb`, `text[]`, and other non-trivial PostgreSQL types store/retrieve correctly
+- **Unique constraints** — inserting duplicate values on unique columns throws a PostgreSQL `23505` error
+- **Not-null constraints** — inserting without required columns throws
+- **Default values & timestamps** — UUID generation, `@CreateDateColumn()` (`created_at`), `@UpdateDateColumn()` (`updated_at` on mutable entities), and default column values (`is_confirmed: false`)
+- **`select: false` fields** — sensitive fields (`User.password`) are omitted from default `find*` queries
+- **Cascade & foreign-key integrity** — `cascade: true` and `onDelete: 'CASCADE'` behave as expected against real PostgreSQL
+- **Enum columns** — invalid enum values are rejected by PostgreSQL
 
 ## Layer assignment
 
-| Scenario                                                  | Layer                     | Why                                                                                   |
-| --------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------- |
-| Any entity with constraints, defaults, or `select: false` | **Integration** (real DB) | Constraints are enforced by PostgreSQL, not TypeORM — only a real DB proves they work |
-| Entity with only basic columns, no constraints            | **Skip**                  | Static field existence is not worth testing; TypeORM maps it automatically            |
+| Scenario                                                  | Layer                                       | Why                                                                     |
+| --------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
+| Any entity with constraints, defaults, or `select: false` | **Integration** (`*.entity.integration-spec.ts`) | PostgreSQL enforces constraints — only a real DB proves the mapping works |
+| Entity with only trivial unconstrained columns            | **Skip**                                    | Static column mapping needs no dedicated test                           |
 
-Entities are **never** tested at the unit layer — they have no logic, only structure that must be validated against the real database.
+Entities are **never** unit-tested with mocks.
 
 ## Setup pattern
 
-```typescript
-// user.entity.integration.spec.ts
-import { DataSource, Repository } from "typeorm";
-import { User } from "./user.entity";
+Always use the hyphenated suffix `*.entity.integration-spec.ts` and the shared helpers from `test/create-test-data-source.ts` (never `localhost` fallbacks or `synchronize: true`):
 
-describe("User entity (integration)", () => {
+```typescript
+// src/users/entities/user.entity.integration-spec.ts
+import { DataSource, Repository } from 'typeorm';
+import {
+  clearTestTables,
+  createTestDataSource,
+} from '../../../test/create-test-data-source';
+import { Channel } from '../../channels/entities/channel.entity';
+import { User } from './user.entity';
+
+describe('User entity (integration)', () => {
   let dataSource: DataSource;
   let userRepository: Repository<User>;
 
   beforeAll(async () => {
-    dataSource = new DataSource({
-      type: "postgres",
-      host: process.env.DB_HOST ?? "localhost",
-      port: Number(process.env.DB_PORT ?? 5432),
-      username: process.env.DB_USERNAME ?? "streamtube",
-      password: process.env.DB_PASSWORD ?? "streamtube",
-      database: process.env.DB_DATABASE ?? "streamtube",
-      entities: [User],
-      synchronize: true, // OK for test setup — creates tables
-    });
-    await dataSource.initialize();
+    dataSource = await createTestDataSource([User, Channel]);
     userRepository = dataSource.getRepository(User);
   });
 
@@ -53,64 +48,41 @@ describe("User entity (integration)", () => {
   });
 
   beforeEach(async () => {
-    await dataSource.query('DELETE FROM "users"');
+    await clearTestTables(dataSource);
   });
 
-  it("should auto-generate uuid, createdAt, and updatedAt", async () => {
-    const user = userRepository.create({
-      email: "test@example.com",
-      password: "hashed",
-    });
-    const saved = await userRepository.save(user);
+  it('should generate uuid, default is_confirmed to false, and populate timestamps', async () => {
+    const saved = await userRepository.save(
+      userRepository.create({
+        email: 'test@example.com',
+        password: 'hashed-password',
+      }),
+    );
 
     expect(saved.id).toBeDefined();
-    expect(saved.createdAt).toBeInstanceOf(Date);
-    expect(saved.updatedAt).toBeInstanceOf(Date);
+    expect(saved.is_confirmed).toBe(false);
+    expect(saved.created_at).toBeInstanceOf(Date);
+    expect(saved.updated_at).toBeInstanceOf(Date);
   });
 
-  it("should enforce unique email constraint", async () => {
+  it('should exclude password from default select queries', async () => {
     await userRepository.save(
-      userRepository.create({ email: "dup@example.com", password: "hashed" }),
+      userRepository.create({
+        email: 'test@example.com',
+        password: 'hashed-password',
+      }),
     );
 
-    await expect(
-      userRepository.save(
-        userRepository.create({ email: "dup@example.com", password: "other" }),
-      ),
-    ).rejects.toThrow(); // PostgreSQL unique violation
-  });
-
-  it("should exclude password from default select", async () => {
-    await userRepository.save(
-      userRepository.create({ email: "test@example.com", password: "secret" }),
-    );
-
-    const found = await userRepository.findOneBy({ email: "test@example.com" });
+    const found = await userRepository.findOneBy({ email: 'test@example.com' });
     expect(found?.password).toBeUndefined();
   });
 });
 ```
 
-**Key points:**
-
-- Use a real PostgreSQL connection (the Docker `db` service)
-- Use `synchronize: true` in test setup to auto-create tables from entities
-- Clean up with `dataSource.query('DELETE FROM "table"')` — not `repository.delete({})`
-- Test constraints by attempting violations and expecting rejections
-- Test `select: false` by querying without explicit select and asserting the field is absent
-
-## When to skip
-
-- Entities with only basic columns (`id`, `name`, `createdAt`) and no unique constraints, no `select: false`, no cascades — these are static structure that TypeORM maps automatically
-- Do NOT test that a column exists or has a specific type — that's static structure assertion
-
 ## Examples from project
 
-The project currently has no entities. When entities are created (per project plan: User, Channel, Video, Comment, Like, Subscription), each will need integration tests for:
-
-- User: unique email, `select: false` on password, `@CreateDateColumn`
-- Channel: unique slug/name, foreign key to User, cascade behavior
-- Video: unique URL slug, enum for visibility/status, foreign key to Channel
-- Comment: nested comments (self-referencing relation), foreign key to Video and User
-- Like: unique compound constraint (user + video), foreign key integrity
-- Subscription: unique compound constraint (subscriber + channel)
+- **Implemented:**
+  - `src/users/entities/user.entity.integration-spec.ts` (`User`)
+  - `src/channels/entities/channel.entity.integration-spec.ts` (`Channel`)
+  - `src/auth/entities/refresh-token.entity.integration-spec.ts` (`RefreshToken` — immutable token row without `updated_at`)
+  - `src/auth/entities/verification-token.entity.integration-spec.ts` (`VerificationToken` — PostgreSQL enum + FK cascade)

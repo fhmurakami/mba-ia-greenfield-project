@@ -4,11 +4,13 @@
 
 ## Naming & Placement
 
-| Layer           | File Pattern            | Location                        | Jest Config                                                                  |
-| --------------- | ----------------------- | ------------------------------- | ---------------------------------------------------------------------------- |
-| **Unit**        | `*.spec.ts`             | Colocated with source in `src/` | `package.json` → `jest` section (rootDir: `src`, testRegex: `.*\.spec\.ts$`) |
-| **Integration** | `*.integration.spec.ts` | Colocated with source in `src/` | Same config as unit (matched by `.*\.spec\.ts$`)                             |
-| **E2E**         | `*.e2e-spec.ts`         | `test/` directory               | `test/jest-e2e.json` (rootDir: `.`, testRegex: `.e2e-spec.ts$`)              |
+| Layer           | File Pattern            | Location                        | Jest Config                                                                                                   |
+| --------------- | ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Unit**        | `*.spec.ts`             | Colocated with source in `src/` | `package.json` → `jest` section (`rootDir: "src"`, `testRegex: ".*\\.(integration-)?spec\\.ts$"`, `maxWorkers: 1`) |
+| **Integration** | `*.integration-spec.ts` | Colocated with source in `src/` | Same config as unit (matched by `.*\.(integration-)?spec\.ts$`, serialized via `maxWorkers: 1`)               |
+| **E2E**         | `*.e2e-spec.ts`         | `test/` directory               | `test/jest-e2e.json` (`rootDir: "."`, `testRegex: ".e2e-spec.ts$"`)                                           |
+
+> **Module compilation test naming:** Use `*.module.spec.ts` only for modules that do not connect to PostgreSQL (e.g., `mail.module.spec.ts`). Modules that import `TypeOrmModule` or DB-backed modules connect to PostgreSQL on `.compile()` and **must** be named `*.module.integration-spec.ts`.
 
 ### Examples
 
@@ -16,22 +18,27 @@
 src/
   users/
     users.service.ts
-    users.service.spec.ts              # Unit test
-    users.service.integration.spec.ts  # Integration test
+    users.service.spec.ts                  # Unit test
+    users.service.integration-spec.ts      # Integration test
     users.module.ts
-    users.module.spec.ts               # Module compilation test
-    user.entity.ts
-    user.entity.integration.spec.ts    # Entity integration test
+    users.module.integration-spec.ts       # Module compilation test (connects to DB)
+    entities/
+      user.entity.ts
+      user.entity.integration-spec.ts      # Entity integration test
   auth/
     auth.service.ts
-    auth.service.spec.ts               # Unit test
+    auth.service.spec.ts                   # Unit test
+    auth.service.integration-spec.ts       # Integration test
     auth.module.ts
-    auth.module.spec.ts                # Module compilation test
+    auth.module.integration-spec.ts        # Module compilation test (connects to DB)
+  mail/
+    mail.module.ts
+    mail.module.spec.ts                    # Module compilation test (no DB connection)
+    mail.service.integration-spec.ts       # Mailpit SMTP integration test
 test/
-  users.e2e-spec.ts                    # E2E tests for /users
-  auth.e2e-spec.ts                     # E2E tests for /auth
-  channels.e2e-spec.ts                 # E2E tests for /channels
-  videos.e2e-spec.ts                   # E2E tests for /videos
+  auth.e2e-spec.ts                         # E2E tests for /auth
+  create-test-data-source.ts               # Shared PostgreSQL test DataSource & cleanup helpers
+  mailpit.ts                               # Shared Mailpit HTTP inspection & token extraction helpers
 ```
 
 ## Running Tests
@@ -39,20 +46,21 @@ test/
 All commands run inside the Docker container:
 
 ```bash
-# Unit + integration tests (all *.spec.ts in src/)
-docker compose -f nestjs-project/compose.yaml exec nestjs-api npm test
+# Unit + integration tests (all *.spec.ts and *.integration-spec.ts in src/)
+docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm test
 
 # Unit + integration tests in watch mode
-docker compose -f nestjs-project/compose.yaml exec nestjs-api npm run test:watch
+docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm run test:watch
 
 # E2E tests
-docker compose -f nestjs-project/compose.yaml exec nestjs-api npm run test:e2e
+docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm run test:e2e
 
 # Coverage report
-docker compose -f nestjs-project/compose.yaml exec nestjs-api npm run test:cov
+docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm run test:cov
 
-# Run specific test file
-docker compose -f nestjs-project/compose.yaml exec nestjs-api npx jest --testPathPattern users.service.spec
+# Run specific test file(s) (Jest 30 positional pattern)
+docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm test -- users.service.spec
+docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm run test:e2e -- auth.e2e-spec
 ```
 
 ## Coverage Targets (Thorough)
@@ -69,14 +77,14 @@ Since the team follows a **thorough** coverage philosophy:
 **Per-artifact expectations:**
 
 - Services with branching: 90%+ branch coverage
-- Entities: 100% constraint coverage (every unique, not-null, select:false tested)
+- Entities: 100% constraint coverage (every unique, not-null, `select: false`, cascade tested)
 - Controllers: 0% unit coverage (tested only via E2E)
 - Modules with configured imports: 100% compilation coverage
-- Guards: 100% of access control paths tested via E2E
+- Guards: 100% of access control paths tested
 - Exception filters: 100% of mapping rules tested
 
 **What to exclude from coverage:**
-Add to jest config `coveragePathIgnorePatterns`:
+Add to jest config `coveragePathIgnorePatterns` if needed:
 
 - `main.ts` — bootstrap file, not testable via unit/integration
 - `*.module.ts` — modules are tested by compilation tests, not by line coverage
@@ -93,7 +101,8 @@ Add to jest config `coveragePathIgnorePatterns`:
   "jest": {
     "moduleFileExtensions": ["js", "json", "ts"],
     "rootDir": "src",
-    "testRegex": ".*\\.spec\\.ts$",
+    "testRegex": ".*\\.(integration-)?spec\\.ts$",
+    "maxWorkers": 1,
     "transform": { "^.+\\.(t|j)s$": "ts-jest" },
     "collectCoverageFrom": ["**/*.(t|j)s"],
     "coverageDirectory": "../coverage",
@@ -116,22 +125,22 @@ Add to jest config `coveragePathIgnorePatterns`:
 
 ## Test Structure
 
-Follow Arrange-Act-Assert (AAA):
+Follow Arrange-Act-Assert (AAA) and isolate **one specific scenario per `it()` block**:
 
 ```typescript
-it("should throw when user not found", async () => {
+it('should throw InvalidCredentialsException when user is not found', async () => {
   // Arrange
   usersService.findByEmail.mockResolvedValue(null);
 
   // Act & Assert
-  await expect(authService.login("no@user.com", "pass")).rejects.toThrow(
-    EntityNotFoundException,
-  );
+  await expect(
+    authService.login({ email: 'no@user.com', password: 'StrongPassword123' }),
+  ).rejects.toThrow(InvalidCredentialsException);
 });
 ```
 
-Use descriptive `describe` / `it` blocks:
+Use descriptive `describe` / `it` blocks and hoist multi-step preconditions (such as `registerAndConfirmUser`) into reusable suite helpers:
 
 - `describe('AuthService')` → `describe('login')` → `it('should throw when ...')`
-- Name tests with "should" + expected behavior
+- Name tests with `"should"` + expected observable behavior
 - Group by method or scenario, not by test type

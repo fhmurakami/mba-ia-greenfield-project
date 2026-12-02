@@ -1,44 +1,21 @@
 ---
+trigger: glob
+globs: "nestjs-project/**/*.guard.ts, nestjs-project/**/*.interceptor.ts, nestjs-project/**/*.pipe.ts, nestjs-project/**/*.filter.ts, nestjs-project/**/*.exception.ts, nestjs-project/src/common/configure-app.ts"
 paths:
-  - "nestjs-project/**/*.controller.ts"
   - "nestjs-project/**/*.guard.ts"
   - "nestjs-project/**/*.interceptor.ts"
   - "nestjs-project/**/*.pipe.ts"
   - "nestjs-project/**/*.filter.ts"
-description: "Layer separation — business logic belongs exclusively in services; controllers, guards, interceptors, pipes, and filters must delegate to services"
+  - "nestjs-project/**/*.exception.ts"
+  - "nestjs-project/src/common/configure-app.ts"
+description: "HTTP pipeline artifacts (guards, interceptors, pipes, filters), DomainException contract, and shared configureApp bootstrap"
 ---
 
-# Layer Separation Rules
+# HTTP Pipeline & Exception Rules
 
-## Business Logic Lives in Services
+## Guards, Interceptors, Pipes, and Filters Must Delegate Domain Logic
 
-Services are the single home for all business rules and core domain logic. No other artifact type may implement business logic directly.
-
-## Controllers Are Thin
-
-Controllers receive HTTP requests, delegate to a service, and return the response. They must not contain conditionals, transformations, or decisions that encode business rules.
-
-Controllers **may** contain simple request-level decisions that are not domain logic – such as checking if a service returned `null` and throwing an appropriate exception, or deciding which service to call based on a query parameter. These are HTTP-layer concerns, not business rules.
-
-## Guards, Interceptors, Pipes, and Filters Must Delegate
-
-When a Guard, Interceptor, Pipe, or Exception Filter needs access to business logic, it must inject and call a Service. These artifacts handle cross-cutting infrastructure concerns (authentication, logging, validation, error mapping) — not domain decisions.
-
-### Bad: business logic in a guard
-
-```typescript
-@Injectable()
-export class ChannelOwnerGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest();
-    const channel = request.channel;
-    // business rule leaked into guard
-    return channel.ownerId === request.user.id && channel.status === "active";
-  }
-}
-```
-
-### Good: guard delegates to a service
+Pipeline artifacts handle cross-cutting infrastructure concerns (JWT verification, rate limiting, input transformation, logging, HTTP error formatting) — **never** core business rules. Whenever a guard, pipe, interceptor, or filter needs a domain decision (such as resource ownership or account status), inject and call the owning `Service`:
 
 ```typescript
 @Injectable()
@@ -46,18 +23,26 @@ export class ChannelOwnerGuard implements CanActivate {
   constructor(private readonly channelsService: ChannelsService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     return this.channelsService.isOwner(
       request.params.channelId,
-      request.user.id,
+      request.user.sub,
     );
   }
 }
 ```
 
-## The Rule
+## Guards & Metadata Conventions (`*.guard.ts`)
 
-- **Services** own business logic — they are the only place where domain rules, validations, and decisions live
-- **Controllers** are thin: receive request, call service(s), return response. Simple request-level decisions (null checks, choosing which service to call) are OK – domain rules are not.
-- **Guards, Interceptors, Pipes, Filters** handle infrastructure concerns only; when they need a business decision, they inject a Service
-- If you find yourself writing `if` statements that encode domain rules outside a service, move that logic into the appropriate service
+- Authentication uses `@nestjs/jwt` directly (`CanActivate` + `JwtService`, without `@nestjs/passport`)
+- Global guards reading route metadata (`IS_PUBLIC_KEY`, etc.) must check both handler and class targets via `this.reflector.getAllAndOverride<boolean>(KEY, [context.getHandler(), context.getClass()])`
+- Match `Authorization` schemes case-insensitively (`Bearer` per RFC 9110) and type `request.user` via `JwtPayload` / `AuthenticatedRequest` (`src/auth/auth.types.ts`)
+
+## Domain Exceptions & Standardized Error Filters (`*.exception.ts`, `*.filter.ts`)
+
+- All domain errors extend `DomainException` (`src/common/exceptions/domain.exception.ts`) with an explicit `UPPER_SNAKE_CASE` `errorCode` and `httpStatus`
+- `DomainExceptionFilter` and `ValidationExceptionFilter` normalize error responses to `{ statusCode, error, message }` — never leak raw stack traces or database driver details to HTTP clients
+
+## Shared Application Bootstrap (`configure-app.ts`)
+
+- Global pipes (`ValidationPipe`), global filters (`DomainExceptionFilter`, `ValidationExceptionFilter`), and any future global interceptors or prefixes **must** be registered inside `configureApp(app)` (`src/common/configure-app.ts`) so `src/main.ts` and HTTP E2E suites stay identical

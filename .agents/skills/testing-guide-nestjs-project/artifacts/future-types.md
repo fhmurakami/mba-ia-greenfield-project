@@ -1,124 +1,63 @@
 > Part of the `testing-guide-nestjs-project` skill (see `../SKILL.md`).
 
-# Future Types
+# Additional & Future Artifact Types
 
-Proactive guidance for NestJS artifact types not yet present in the project but likely to be added based on the project plan (authentication, video processing, email, queues).
-
----
-
-## Custom Decorators (`*.decorator.ts`)
-
-Custom decorators in NestJS are typically parameter decorators (e.g., `@CurrentUser()`) or composition decorators (combining multiple decorators into one).
-
-**What to test:**
-
-- Parameter decorators that extract data from the request context
-- Composition decorators that combine multiple decorators
-
-**Layer assignment:**
-
-- **Parameter decorators** (e.g., `@CurrentUser()`): **E2E only** — test that the extracted value is correctly passed to the handler by testing the endpoint response
-- **Composition decorators** (e.g., `@Public()` combining `@SetMetadata()` + others): **Skip** — these are declarative wrappers; test the behavior they enable via E2E
-
-**When to skip:** Most custom decorators are thin wrappers around `createParamDecorator()` or `applyDecorators()` — they have no testable logic.
+Guidance for cross-cutting artifacts already present in `nestjs-project` (decorators, config validation, pure utilities, migrations) and upcoming infrastructure types (event listeners, queue consumers, cron jobs, health checks).
 
 ---
 
-## Event Listeners / Handlers
+## Custom Decorators (`*.decorator.ts`) — Implemented
 
-If the project adopts NestJS's `@nestjs/event-emitter` for internal events (e.g., "user registered" triggers channel creation):
-
-**What to test:**
-
-- Event handler correctly processes the event data
-- Side effects (DB writes, emails, queue publishing) occur as expected
-
-**Layer assignment:**
-
-- **Handlers with business logic**: Unit (mock dependencies) + Integration (real DB/external systems)
-- **Handlers with only side effects**: Integration (real systems)
-
-**Setup pattern:**
-
-```typescript
-// Test the handler directly by calling its method, not by emitting the event
-// Event emission is framework behavior; the handler's logic is your code
-describe("UserRegisteredHandler", () => {
-  it("should create a channel for the new user", async () => {
-    await handler.handleUserRegistered({ userId: "u1", email: "test@x.com" });
-    // Assert channel was created in the database
-  });
-});
-```
+- **Parameter decorators** (e.g., `@CurrentUser()` in `src/auth/decorators/current-user.decorator.ts`): **E2E only** — verify extracted `JwtPayload` / claim values (`@CurrentUser()`, `@CurrentUser('sub')`) via protected controller routes in E2E tests
+- **Metadata decorators** (e.g., `@Public()` in `src/auth/decorators/public.decorator.ts`): **Skip standalone unit tests** — verify the behavior they enable in guard/E2E tests
 
 ---
 
-## Queue Consumers / Processors
+## Config Validation (`env.validation.ts`) — Implemented
 
-When the project adds queue processing (e.g., BullMQ for video transcoding):
-
-**What to test:**
-
-- Processor correctly handles job data
-- Error handling — failed jobs are retried or moved to dead letter queue
-- Side effects (DB updates, storage writes) occur as expected
-
-**Layer assignment:**
-
-- **Processor with business logic**: Unit (mock deps) + Integration (real DB/storage)
-- **Processor with only external system calls**: Integration (real systems)
-
-**Setup pattern:**
-
-```typescript
-// Test the process method directly
-describe("VideoProcessorConsumer", () => {
-  it("should update video status after processing", async () => {
-    const job = { data: { videoId: "v1", filePath: "/tmp/video.mp4" } } as Job;
-    await processor.process(job);
-    // Assert video status updated in DB
-  });
-});
-```
+- Validate the Joi `envValidationSchema` directly in a fast unit test (`src/config/env.validation.spec.ts`):
+  - Accepts valid defaults and explicit overrides
+  - Rejects missing required secrets (`JWT_SECRET`, `JWT_REFRESH_SECRET`), invalid ports/URLs, or malformed token expiration durations
 
 ---
 
-## Scheduled Tasks (Cron)
+## Pure Utilities (`*.util.ts`) & Migrations — Implemented
 
-If the project adds `@nestjs/schedule` for periodic tasks:
-
-**What to test:**
-
-- The scheduled method's logic executes correctly
-- Side effects (cleanup, reports, notifications) work as expected
-
-**Layer assignment:**
-
-- Test the method directly as a regular service method (Unit and/or Integration)
-- Do NOT test that the cron schedule triggers — trust `@nestjs/schedule`
+- **Pure helper modules** with branching/edge cases (`src/channels/nickname.util.spec.ts`, `src/common/utils/email.util.spec.ts`): **Unit test directly** without NestJS `TestingModule` overhead
+- **TypeORM Migrations** (`src/database/migrations/*.ts`): **Integration test** via `src/database/migrations.integration-spec.ts` verifying full `up` → schema inspection → `down` → `up` against an isolated database
 
 ---
 
-## Health Checks
+## Event Listeners / Handlers (Future)
 
-If the project adds `@nestjs/terminus` for health endpoints:
+If the project adopts `@nestjs/event-emitter`:
 
-**What to test:**
-
-- Health endpoint returns 200 when all services are healthy
-- Health endpoint returns 503 when a dependency is down
-
-**Layer assignment:** **E2E** — test the `/health` endpoint with supertest
+- **Handlers with business logic:** Unit (mock dependencies) + Integration (`*.integration-spec.ts` with real DB/external systems)
+- **Handlers with only side effects:** Integration (`*.integration-spec.ts`)
+- Call the handler method directly in unit/integration tests rather than testing framework event emission mechanics
 
 ---
 
-## Config Validation
+## Queue Consumers / Processors (Future)
 
-If the project adds `@nestjs/config` with schema validation (e.g., Joi or class-validator):
+When queue processing is introduced for video transcoding:
 
-**What to test:**
+- **Processor with business logic:** Unit (mock deps) + Integration (`*.integration-spec.ts` with real DB/storage/broker using Compose service names)
+- Verify error handling, retry/dead-letter behavior, and persistence side effects
 
-- App fails to start with missing required env vars
-- App fails to start with invalid env var values
+---
 
-**Layer assignment:** **Unit** (module compilation) — the module should fail to compile with bad config
+## Scheduled Tasks / Cron (Future)
+
+If `@nestjs/schedule` is introduced (e.g., pruning expired tokens):
+
+- Test the scheduled method directly as a regular service method (Unit and/or Integration)
+- Do not test `@Cron()` timer scheduling itself
+
+---
+
+## Health Checks (Future)
+
+If `@nestjs/terminus` is introduced:
+
+- **Layer assignment:** **E2E** — verify `200` when dependencies are healthy and `503` when a dependency is unavailable

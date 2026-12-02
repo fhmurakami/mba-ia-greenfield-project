@@ -1,44 +1,41 @@
 ---
+trigger: glob
+globs: "nestjs-project/src/**/*.ts, nestjs-project/test/**/*.ts"
 paths:
   - "nestjs-project/src/**/*.ts"
-description: "NestJS common conventions"
+  - "nestjs-project/test/**/*.ts"
+description: "TypeScript strictness, dependency injection, typed config consumption, async/await, constants, shared types, and utilities"
 ---
 
-# NestJS Standard Conventions
+# NestJS & TypeScript Source Conventions
 
-## Naming
+## TypeScript Strictness (`npx tsc --noEmit` Clean)
 
-| Artifact   | File Name             | Class Name        |
-| ---------- | --------------------- | ----------------- |
-| Module     | `users.module.ts`     | `UsersModule`     |
-| Service    | `users.service.ts`    | `UsersService`    |
-| Controller | `users.controller.ts` | `UsersController` |
-| Entity     | `user.entity.ts`      | `User`            |
-| DTO        | `create-user.dto.ts`  | `CreateUserDto`   |
-| Guard      | `auth.guard.ts`       | `AuthGuard`       |
-| Constants  | `auth.constants.ts`   | (named exports)   |
+- `npx tsc --noEmit` must exit with code `0` at all times — never leave compilation or type errors as debt for a future task
+- **Type-only imports:** when an import is used exclusively as a type (annotations, generics, `implements`), use `import type` or inline `{ type SomeType }` so TypeScript does not emit unnecessary runtime/decorator references:
+  ```typescript
+  import type { ConfigType } from '@nestjs/config';
+  import { Injectable, type INestApplication } from '@nestjs/common';
+  ```
+- **Typed `ConfigType`:** always type injected `registerAs` namespaces with `ConfigType<typeof authConfig>` from `@nestjs/config` — never `ReturnType<typeof authConfig>`
+- **Null narrowing & branded library types:** narrow nullable / optional values explicitly (`process.env.PORT ?? '3000'`) instead of passing `undefined`, and narrow branded library string types (such as `JwtSignOptions['expiresIn']`) at the config/adapter boundary rather than widening fields to `any`
 
-- **Files:** kebab-case
-- **Classes:** PascalCase
-- **Modules:** pluralize (`UsersModule`); **Entities:** singularize (`User`)
-- **Variables/Functions:** camelCase
-
-## Dependency Injection
+## Dependency Injection & Config Consumption
 
 - Inject via constructor: `constructor(private readonly service: SomeService) {}`
 - Never use `new` to instantiate services or repositories
 - Use `private readonly` by default; `protected` only for subclasses
-- Use `@Inject()` only when needed: for custom providers with string/symbol tokens (e.g., `@Inject('CONFIG')`) or NestJS symbols (e.g., `APP_GUARD`). For standard class-based providers, constructor injection without `@Inject()` is sufficient.
+- Use `@Inject()` only when needed: for typed configuration namespaces (`@Inject(authConfig.KEY)`), custom provider tokens, or NestJS symbols (`APP_GUARD`). For standard class-based providers, constructor injection without `@Inject()` is sufficient
+- Never read `process.env` directly outside `src/config/` (and test harness helpers in `test/`) — always inject the typed `registerAs` namespace
 
 ## Async/Await
 
 - Every I/O method: `async` with explicit `Promise<T>` return type
 - Use `await`, never `.then()` / `.catch()`
-- No un-awaited Promises
+- No un-awaited (floating) Promises
 
-## Constants
+## Constants, Shared Types, and Pure Utilities
 
-- Repeated strings/numbers in `<module>.constants.ts` (e.g., `auth.constants.ts`)
-- Always `as const` for literal types
-- Group related constants: `AUTH_COOKIES = { ACCESS_TOKEN: '...', ... } as const`
-- Never duplicate string literals across files
+- Place repeated strings/numbers in `<module>.constants.ts` (e.g., `auth.constants.ts`, `mail.constants.ts`) using `as const` for literal types — never duplicate magic literals across files
+- Place shared payload and request contracts in `<module>.types.ts` (e.g., `JwtPayload`, `RefreshTokenPayload`, `AuthenticatedRequest` in `src/auth/auth.types.ts`) so services, guards, decorators, and tests share a single source of truth
+- Extract reusable pure functions shared across modules into `src/common/utils/*.util.ts` (e.g., `normalizeEmail` in `src/common/utils/email.util.ts`) rather than duplicating normalization or formatting logic

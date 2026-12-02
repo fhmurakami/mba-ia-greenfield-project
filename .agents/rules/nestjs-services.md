@@ -1,70 +1,60 @@
 ---
+trigger: glob
+globs: "nestjs-project/**/*.service.ts, nestjs-project/**/*.repository.ts"
 paths:
   - "nestjs-project/**/*.service.ts"
-description: "Service layer error handling — errors must always propagate to upper layers"
+  - "nestjs-project/**/*.repository.ts"
+description: "Service & repository rules — domain exceptions, TypeORM query footguns, module encapsulation, lean transactions, concurrency, and input normalization"
 ---
 
-# Service Error Handling Rules
+# Service & Repository Rules
 
-## Never Swallow Errors
+## Domain Error Handling — Never Swallow Errors
 
-Services must never catch an error and silently ignore it. Every error must either:
+Services must never catch an error and silently return `null`, `undefined`, `false`, or an empty fallback. Every error in the request lifecycle must either propagate naturally or be translated into a `DomainException` subclass (`src/common/exceptions/domain.exception.ts`) and thrown:
 
-1. **Propagate naturally** — don't catch it at all, let it bubble up
-2. **Be re-thrown** — catch to add context or transform, then re-throw
-
-A `try/catch` that logs and returns `null`, `undefined`, `false`, or an empty value instead of throwing is a silent failure. This hides bugs and makes debugging extremely difficult.
-
-## Bad: swallowing the error
+- Throw `DomainException` subclasses (`UPPER_SNAKE_CASE` `errorCode` + HTTP status) — **never** throw NestJS HTTP exceptions (`NotFoundException`, `ConflictException`, etc.) from services
+- Narrow TypeORM driver errors safely using `error instanceof QueryFailedError` rather than untyped `error.code` access
+- Only background workers, event listeners, or cron jobs may catch-and-log without rethrowing (where an uncaught exception would crash the worker)
 
 ```typescript
-async findById(id: string): Promise<User | null> {
-  try {
-    return await this.userRepository.findOneByOrFail({ id });
-  } catch (error) {
-    this.logger.error('User not found', error);
-    return null; // caller has no idea something went wrong
+if (error instanceof QueryFailedError) {
+  const driverError = error.driverError as { code?: string; detail?: string } | undefined;
+  if (driverError?.code === '23505' && driverError.detail?.includes('(email)=')) {
+    throw new EmailAlreadyExistsException();
   }
 }
+throw error;
 ```
 
-## Good: let it propagate or re-throw with context
+## Module Encapsulation
 
-```typescript
-async findById(id: string): Promise<User> {
-  const user = await this.userRepository.findOneBy({ id });
-  if (!user) {
-    throw new EntityNotFoundException('User', id);
-  }
-  return user;
-}
-```
+- Never inject another module's `Repository<Entity>` directly — always inject and call the owning module's `Service` (`UsersService`, `ChannelsService`)
+- Across independent domain modules, prefer module-owned transactions with explicit compensating actions on failure (e.g., deleting a newly created parent record if child module creation fails) over leaking `EntityManager` across decoupled modules
 
-## Good: catch, enrich, re-throw
+## TypeORM Query Pitfalls (Silent Footguns)
 
-```typescript
-async createChannel(dto: CreateChannelDto): Promise<Channel> {
-  try {
-    return await this.channelRepository.save(dto);
-  } catch (error) {
-    if (error.code === '23505') {
-      throw new DuplicateEntityException('Channel', 'name');
-    }
-    throw error; // unknown errors propagate as-is
-  }
-}
-```
+- **`null` in `where` is silently dropped:** `where: { used_at: null }` does **not** emit `WHERE used_at IS NULL` — TypeORM strips `null` criteria without raising an error, matching arbitrary rows! Always use `IsNull()` (and `Not(IsNull())`):
+  ```typescript
+  import { IsNull } from 'typeorm';
 
-## The Rule
+  await manager.update(VerificationToken, { id: tokenId, used_at: IsNull() }, { used_at: now });
+  ```
+- **`findOne` / `findOneBy` over `findOneOrFail`:** `findOneOrFail` throws TypeORM's `EntityNotFoundError` (which bypasses `DomainExceptionFilter` and surfaces as a `500`). Prefer `findOne` / `findOneBy` and throw an explicit `DomainException` when absence is a domain error
+- **Explicit relation & `select: false` loading:** load relations explicitly per query (`relations: [...]` or `QueryBuilder.leftJoinAndSelect`) to avoid N+1 queries and unnecessary joins. When a flow legitimately needs a `{ select: false }` column (such as `password` during login), opt in via `select: [...]` or `.addSelect('user.password')` — never remove `select: false` from the entity
 
-### Request lifecycle (services invoked by controllers)
+## Lean Transactions & External Side Effects
 
-- `catch` blocks must always end with a `throw` — either the original error or a more specific one
-- The only exception is when the catch is intentionally converting an error into a valid domain result (e.g., `findOneBy` returning `null` is not an error — a `try/catch` that swallows `findOneByOrFail` is)
-- Throw domain exceptions (custom `Error` subclasses) – never throw NestJS HTTP exceptions (`NotFoundException`, `ConflictException`, etc.) from services. Services must not be aware of the transport layer. Exception filters are responsible for mapping domain exceptions to HTTP responses.
-- Logging inside a catch is fine, but logging is not a substitute for throwing
+- **CPU-expensive operations outside transactions:** run password hashing/verification (`argon2.hash`, `argon2.verify`) **before** opening `dataSource.transaction(...)` so database locks are held as briefly as possible
+- **External I/O after commit:** dispatch emails (`MailService`), storage uploads, and queue jobs **after** `dataSource.transaction(...)` commits — never inside an open DB transaction
+- **Audit/revocation writes before throwing:** if a security action (such as revoking a compromised token family) must persist even though the method throws a `DomainException`, commit that write **outside** any transaction that will roll back on throw
 
-### Background tasks, event handlers and cron jobs
+## Concurrency, Atomic Updates, and Savepoints
 
-- In these contexts, rethrowing would crash the process. `catch` blocks should log the error and optionally queue for retry or send to a dead letter queue.
-- These are the **only** contexts where catch-and-log without rethrowing is acceptable.
+- Inspect `result.affected` on conditional `IsNull()` updates for atomic single-use transitions (`used_at`, `revoked_at`) to prevent TOCTOU race conditions
+- **PostgreSQL aborts the outer transaction on any SQL error:** when retrying after a unique violation (`23505`) inside an open transaction, a naive retry loop fails with `current transaction is aborted, commands ignored until end of transaction block` (`25P02`). Combine a proactive `existsBy(...)` pre-check with a **nested `txManager.transaction(...)` savepoint** around each insert attempt so only the colliding attempt rolls back
+
+## Input Normalization & Anti-Enumeration
+
+- Normalize emails via `normalizeEmail()` (`src/common/utils/email.util.ts`) before duplicate checks, lookups, persistence, or sending emails
+- Preserve anti-enumeration invariants on public flows: verify password hashes before checking account state (`is_confirmed`) during login, and return silently without leaking existence on public recovery/resend flows

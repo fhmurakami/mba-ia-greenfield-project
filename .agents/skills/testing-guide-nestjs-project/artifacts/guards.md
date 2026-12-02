@@ -4,148 +4,73 @@
 
 ## What to test
 
-Guards control access to routes. In this project, guards delegate business logic to services (per `nestjs-layer-separation` rule). Testing focuses on:
+This project implements authentication guards directly with `@nestjs/jwt` (`CanActivate` + `JwtService`, without Passport) and delegates domain authorization rules (such as resource ownership) to domain services:
 
-- **Access control enforcement** — protected routes reject unauthenticated/unauthorized requests
-- **Role/permission checks** — guards correctly allow/deny based on user roles or resource ownership
-- **Token validation** — JWT guard rejects expired, malformed, or missing tokens
-- **Guard composition** — when multiple guards are applied, they execute in the correct order
+- **`@Public()` bypass** — public endpoints succeed even when no token or an expired/invalid `Authorization` header is sent
+- **Bearer token validation** — missing, non-Bearer, malformed, wrong-secret, or expired tokens return `401 Unauthorized`; case-insensitive `Bearer` scheme matching per RFC 9110 works and attaches `JwtPayload` to `request.user`
+- **Service-delegated authorization** — ownership/permission guards allow authorized users and reject unauthorized ones (`403`)
+- **`APP_GUARD` execution order** — `ThrottlerGuard` runs prior to `JwtAuthGuard` so unauthenticated floods against protected endpoints are still rate-limited
 
 ## Layer assignment
 
-| Scenario                                                             | Unit    | E2E | Why                                                                                   |
-| -------------------------------------------------------------------- | ------- | --- | ------------------------------------------------------------------------------------- |
-| Simple Passport guard (`AuthGuard('jwt')` with no custom logic)      | ❌ Skip | ✅  | Pure framework delegation — test the HTTP behavior                                    |
-| Guard with custom `canActivate` that delegates to a service          | ❌ Skip | ✅  | Business logic is in the service (tested separately); guard wiring is an HTTP concern |
-| Guard with complex internal logic (multi-step auth, stateful checks) | ✅      | ✅  | Complex logic warrants isolated unit test + E2E for HTTP behavior                     |
+| Scenario                                                          | Unit                      | E2E | Why                                                                                  |
+| ----------------------------------------------------------------- | ------------------------- | --- | ------------------------------------------------------------------------------------ |
+| Custom JWT guard (`JwtAuthGuard` using `@nestjs/jwt` + Reflector) | ✅ (with real `JwtModule`) | ✅  | Unit tests header parsing, `@Public()`, and real JWT verification; E2E tests HTTP wiring |
+| Guard delegating ownership/role check to a domain service         | ❌ Skip (unless complex)  | ✅  | Domain rule is tested in the service; E2E proves route protection                    |
 
-**Design principle:** Per project rules, guards should delegate business logic to services. A guard that needs a unit test may signal that business logic has leaked into the guard.
-
-## Setup pattern — E2E (primary approach)
+## Setup pattern — Unit (`JwtAuthGuard` with real `JwtModule`)
 
 ```typescript
-// Inside a controller E2E test file
+// src/auth/guards/jwt-auth.guard.spec.ts
+import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { JwtModule, JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import { JwtAuthGuard } from './jwt-auth.guard';
 
-describe("Auth guard enforcement", () => {
-  it("should return 401 when no token is provided", () => {
-    return request(app.getHttpServer()).get("/users/me").expect(401);
-  });
-
-  it("should return 401 when token is expired", () => {
-    return request(app.getHttpServer())
-      .get("/users/me")
-      .set("Authorization", "Bearer expired-token-here")
-      .expect(401);
-  });
-
-  it("should return 200 when valid token is provided", () => {
-    return request(app.getHttpServer())
-      .get("/users/me")
-      .set("Authorization", `Bearer ${validToken}`)
-      .expect(200);
-  });
-});
-
-describe("Ownership guard enforcement", () => {
-  it("should return 403 when user does not own the channel", () => {
-    return request(app.getHttpServer())
-      .patch(`/channels/${otherUserChannel.id}`)
-      .set("Authorization", `Bearer ${userToken}`)
-      .send({ name: "Stolen Channel" })
-      .expect(403);
-  });
-
-  it("should return 200 when user owns the channel", () => {
-    return request(app.getHttpServer())
-      .patch(`/channels/${ownChannel.id}`)
-      .set("Authorization", `Bearer ${userToken}`)
-      .send({ name: "My Channel" })
-      .expect(200);
-  });
-});
-```
-
-## Setup pattern — Unit (complex guards only)
-
-```typescript
-// channel-owner.guard.spec.ts
-import { Test, TestingModule } from "@nestjs/testing";
-import { ExecutionContext } from "@nestjs/common";
-import { ChannelOwnerGuard } from "./channel-owner.guard";
-import { ChannelsService } from "../channels/channels.service";
-
-describe("ChannelOwnerGuard (unit)", () => {
-  let guard: ChannelOwnerGuard;
-  let channelsService: jest.Mocked<Partial<ChannelsService>>;
+describe('JwtAuthGuard', () => {
+  let guard: JwtAuthGuard;
+  let jwtService: JwtService;
+  let reflector: Reflector;
 
   beforeAll(async () => {
-    channelsService = {
-      isOwner: jest.fn(),
-    };
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        ChannelOwnerGuard,
-        { provide: ChannelsService, useValue: channelsService },
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        JwtModule.register({
+          secret: 'test-access-secret',
+          signOptions: { expiresIn: '15m' },
+        }),
       ],
+      providers: [JwtAuthGuard, Reflector],
     }).compile();
 
-    guard = module.get(ChannelOwnerGuard);
+    guard = moduleRef.get(JwtAuthGuard);
+    jwtService = moduleRef.get(JwtService);
+    reflector = moduleRef.get(Reflector);
   });
 
-  it("should return true when user is the owner", async () => {
-    channelsService.isOwner.mockResolvedValue(true);
+  it('should attach verified JwtPayload to request.user for valid Bearer token', async () => {
+    jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+    const token = await jwtService.signAsync({ sub: 'u-1', email: 'a@b.com' });
+    const req: Record<string, unknown> = {
+      headers: { authorization: `Bearer ${token}` },
+    };
 
-    const context = createMockExecutionContext({
-      params: { channelId: "ch-1" },
-      user: { id: "user-1" },
-    });
+    const ctx = {
+      getHandler: () => jest.fn(),
+      getClass: () => class TestController {},
+      switchToHttp: () => ({ getRequest: () => req }),
+    } as unknown as ExecutionContext;
 
-    await expect(guard.canActivate(context)).resolves.toBe(true);
-  });
-
-  it("should return false when user is not the owner", async () => {
-    channelsService.isOwner.mockResolvedValue(false);
-
-    const context = createMockExecutionContext({
-      params: { channelId: "ch-1" },
-      user: { id: "user-2" },
-    });
-
-    await expect(guard.canActivate(context)).resolves.toBe(false);
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    expect(req.user).toEqual(expect.objectContaining({ sub: 'u-1', email: 'a@b.com' }));
   });
 });
-
-// Helper to create mock ExecutionContext
-function createMockExecutionContext(
-  request: Record<string, any>,
-): ExecutionContext {
-  return {
-    switchToHttp: () => ({
-      getRequest: () => request,
-      getResponse: () => ({}),
-      getNext: () => jest.fn(),
-    }),
-    getClass: () => Object,
-    getHandler: () => jest.fn(),
-    getArgs: () => [],
-    getArgByIndex: () => null,
-    switchToRpc: () => ({}) as any,
-    switchToWs: () => ({}) as any,
-    getType: () => "http",
-  } as ExecutionContext;
-}
 ```
-
-## When to skip
-
-- `AuthGuard('jwt')` with no custom logic — pure Passport delegation; E2E tests cover the behavior
-- Guards that only check `request.user` existence (the Passport strategy handles this)
 
 ## Examples from project
 
-No guards exist yet. Expected per project plan:
-
-- **JwtAuthGuard** [extends `AuthGuard('jwt')`] → E2E only (Passport delegation)
-- **ChannelOwnerGuard** [delegates to `ChannelsService.isOwner()`] → E2E primarily; unit if complex
-- **VideoOwnerGuard** [delegates to `VideosService.isOwner()`] → E2E primarily
+- **Implemented:**
+  - `JwtAuthGuard` (`src/auth/guards/jwt-auth.guard.ts`) — unit-tested with real `JwtModule` in `src/auth/guards/jwt-auth.guard.spec.ts` and E2E-tested in `test/auth.e2e-spec.ts`
+  - `ThrottlerGuard` (`@nestjs/throttler`, registered via `APP_GUARD` in `AuthModule`) — E2E-tested in `test/auth.e2e-spec.ts`
+- **Upcoming:** `ChannelOwnerGuard`, `VideoOwnerGuard` (delegating ownership checks to `ChannelsService` / `VideosService`)

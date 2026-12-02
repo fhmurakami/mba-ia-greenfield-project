@@ -1,59 +1,36 @@
 ---
+trigger: glob
+globs: "nestjs-project/**/*.controller.ts"
 paths:
   - "nestjs-project/**/*.controller.ts"
-description: "Controller conventions — REST compliance, no silent errors, prefer exception filters over try/catch"
+description: "Controller conventions — REST compliance, global JWT/throttler decorators, HTTP status codes, and filter delegation"
 ---
 
 # Controller Rules
 
-## REST Compliance
+## Global Authentication & Rate-Limiting Decorators
 
-Controllers are the HTTP layer — they must follow the REST. When editing a controller, enforce:
+- **Protected by default (`JwtAuthGuard`):** every endpoint across all controllers requires a valid Bearer JWT automatically. Decorate public endpoints explicitly with `@Public()` (deciding per route when creating any new controller), and extract authenticated user claims via `@CurrentUser()` or `@CurrentUser('sub')` (typed with `JwtPayload` from `src/auth/auth.types.ts`). Do not apply `JwtAuthGuard` locally with `@UseGuards()` — it is already global. (For auth-internal token/rotation rules, see `.agents/rules/auth-jwt.md`.)
+- **Global rate-limiting awareness (`ThrottlerGuard`):** `ThrottlerGuard` is also registered globally via `APP_GUARD`. On non-auth controllers, explicitly apply `@SkipThrottle()` or a route/controller-specific `@Throttle(...)` policy so endpoints do not inherit unintended auth rate limits
 
-- Use the correct HTTP method decorator (`@Get`, `@Post`, `@Patch`, `@Delete`) matching the operation semantics
-- Return the correct status code: `@HttpCode(201)` for POST, `@HttpCode(204)` for DELETE with no body
-- Use plural nouns in `@Controller('resources')` — e.g., `@Controller('users')`, not `@Controller('user')`
-- Nest sub-resources: `@Controller('channels/:channelId/videos')`
+## REST Compliance & HTTP Semantics
 
-## Error Handling
+- Use the HTTP method decorator (`@Get`, `@Post`, `@Patch`, `@Delete`) matching the operation semantics
+- **Status codes:**
+  - `@Post()` already defaults to `201 Created` for resource creation — do not add a redundant `@HttpCode(201)`
+  - Use `@HttpCode(HttpStatus.OK)` (`200`) on non-resource-creating `POST` actions that return a body (e.g., `login`, `refresh`)
+  - Use `@HttpCode(HttpStatus.NO_CONTENT)` (`204`) with `Promise<void>` return type on actions and `DELETE` endpoints that return no body (e.g., `logout`, `forgot-password`, `resend-confirmation`)
+- **Direct browser/email links:** endpoints opened directly via clickable `<a href="...">` links in emails or browsers (without an intermediate frontend page) must use `@Get()` with `@Query() dto` — browsers always follow links via `GET`, never `POST`
+- Use plural nouns for resource collections (`@Controller('users')`, `@Controller('channels')`) and nest sub-resources cleanly (`@Controller('channels/:channelId/videos')`)
+- Keep `nestjs-project/api.http` updated whenever routes or request/response contracts are added or changed
 
-## Never Swallow Errors
+## Thin Delegation — No `try/catch` in Controllers
 
-Same principle as services: controllers must never catch an error and silently return a fallback value. Errors must always result in a proper HTTP error response.
-
-## Prefer Exception Filters Over try/catch
-
-Controllers should not wrap calls in `try/catch`. Instead, let exceptions thrown by services propagate naturally — NestJS exception filters will catch them and return the appropriate HTTP response.
-
-This keeps controllers thin and error handling centralized.
-
-## Bad: try/catch in controller
+Controllers receive HTTP requests, delegate to services, and return the response. Never wrap service calls in `try/catch` or return manually crafted `{ error: '...' }` objects — let exceptions propagate naturally to the global exception filters registered in `configureApp(app)`:
 
 ```typescript
 @Get(':id')
-async findOne(@Param('id') id: string) {
-  try {
-    return await this.usersService.findById(id);
-  } catch (error) {
-    return { message: 'Something went wrong' }; // silent, untyped, wrong status code
-  }
-}
-```
-
-## Good: let exception filters handle it
-
-```typescript
-@Get(':id')
-async findOne(@Param('id') id: string) {
+async findOne(@Param('id') id: string): Promise<UserResponse> {
   return this.usersService.findById(id);
-  // if service throws a domain exception, the exception filter maps it to the proper HTTP response
 }
 ```
-
-## The Rule
-
-- Controllers should not contain `try/catch` blocks — delegate error handling to exception filters
-- Services throw domain exceptions (custom `Error` subclasses) – never NestJS HTTP execeptions. Exception filters map domain exceptions to proper HTTP responses
-- If a controller-specific transformation is truly needed (rare), apply a filter at the controller or method level with `@UseFilters()` instead of inline try/catch
-- Never return manually crafted error objects (`{ error: '...' }`) — always throw so the filter layer controls the response format
-- Apply `ValidationPipe` globally or per-route
