@@ -1,3 +1,4 @@
 .env.local
 .history/
 settings.local.json
+.agents/plugins/
