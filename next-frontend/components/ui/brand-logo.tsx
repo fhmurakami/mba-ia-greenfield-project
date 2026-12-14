@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 
 export interface BrandLogoProps {
   size?: "md" | "lg";
@@ -21,12 +22,10 @@ const SIZE_STYLES = {
 export function BrandLogo({
   size = "lg",
   href,
-  className = "",
+  className,
 }: BrandLogoProps) {
   const { iconSize, textClass } = SIZE_STYLES[size];
-  const classes = ["inline-flex items-center gap-2 shrink-0", className]
-    .filter(Boolean)
-    .join(" ");
+  const baseClasses = cn("inline-flex shrink-0 items-center gap-2", className);
 
   const content = (
     <>
@@ -36,10 +35,10 @@ export function BrandLogo({
         aria-hidden="true"
         width={iconSize}
         height={iconSize}
-        priority
+        preload
         className="block shrink-0"
       />
-      <span className={`${textClass} text-foreground whitespace-nowrap`}>
+      <span className={cn(textClass, "whitespace-nowrap text-foreground")}>
         StreamTube
       </span>
     </>
@@ -49,13 +48,21 @@ export function BrandLogo({
     return (
       <Link
         href={href}
+        data-slot="brand-logo"
         aria-label="StreamTube home"
-        className={`${classes} rounded-1 focus-visible:outline-none focus-visible:shadow-focus-ring`}
+        className={cn(
+          baseClasses,
+          "rounded-1 focus-visible:shadow-focus-ring focus-visible:outline-none",
+        )}
       >
         {content}
       </Link>
     );
   }
 
-  return <div className={classes}>{content}</div>;
+  return (
+    <div data-slot="brand-logo" className={baseClasses}>
+      {content}
+    </div>
+  );
 }
