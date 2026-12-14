@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef } from "react";
+import { cn } from "@/lib/utils";
 
 export interface FormLabelProps extends ComponentPropsWithRef<"label"> {
   required?: boolean;
@@ -6,19 +7,19 @@ export interface FormLabelProps extends ComponentPropsWithRef<"label"> {
 
 export function FormLabel({
   required = false,
-  className = "",
+  className,
   children,
   ...props
 }: FormLabelProps) {
-  const classes = [
-    "inline-flex items-center gap-0-5 text-body-md text-foreground whitespace-nowrap",
-    className,
-  ]
-    .filter(Boolean)
-    .join(" ");
-
   return (
-    <label className={classes} {...props}>
+    <label
+      data-slot="form-label"
+      className={cn(
+        "inline-flex items-center gap-0-5 whitespace-nowrap text-body-md text-foreground",
+        className,
+      )}
+      {...props}
+    >
       <span>{children}</span>
       {required ? (
         <span aria-hidden="true" className="text-destructive">

@@ -1,17 +1,18 @@
 import type { ComponentPropsWithRef } from "react";
+import { cn } from "@/lib/utils";
 
 export type CardProps = ComponentPropsWithRef<"div">;
 
-export function Card({ className = "", children, ...props }: CardProps) {
-  const classes = [
-    "bg-card text-card-foreground border border-border rounded-2 min-w-[280px]",
-    className,
-  ]
-    .filter(Boolean)
-    .join(" ");
-
+export function Card({ className, children, ...props }: CardProps) {
   return (
-    <div className={classes} {...props}>
+    <div
+      data-slot="card"
+      className={cn(
+        "min-w-[280px] overflow-clip rounded-2 border border-border bg-card text-card-foreground",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </div>
   );
