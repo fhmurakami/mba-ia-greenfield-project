@@ -1,12 +1,34 @@
-# Technical Decisions — Phase 02: Cadastro, Login e Gerenciamento de Conta
+---
+scope_type: phase
+related_phases: [2]
+status: decided
+date: 2026-04-07
+scope_description: "Backend foundation for account lifecycle: password hashing, JWT auth, refresh-token rotation, email-confirmation/reset tokens, transactional email, request validation, error response standardization, rate limiting, channel nickname derivation, and email confirmation HTTP method."
+covers_capabilities:
+  - "Serviço de envio de e-mails transacionais"
+  - "Cadastro de usuário com e-mail e senha"
+  - "Criação automática do canal do usuário a partir do prefixo do e-mail"
+  - "Confirmação de conta via e-mail com link de ativação"
+  - "Login e controle de sessão do usuário"
+  - "Logout"
+  - "Recuperação de senha: solicitação via e-mail → link com token → redefinição"
+depends_on_slices: []
+---
 
-> **Phase:** 02 — Cadastro, Login e Gerenciamento de Conta
-> **Status:** Finalized
-> **Date:** 2026-04-07
+# Technical Decisions — Account & Authentication (Backend)
+
+_Subprojects in scope:_
+
+- `nestjs-project/` — backend that delivers all account-lifecycle endpoints (register, confirm, resend confirmation, login, refresh, logout, forgot/reset password) plus transactional email, request validation, domain error filter, rate limiting, and channel nickname derivation.
+- `next-frontend/` — UI screens (`Telas de cadastro, login, confirmação de conta e recuperação de senha`) belong to sibling slice `auth-frontend` — no frontend-only decision in this document (cross-layer HTTP error and confirmation-link semantics are covered by TD-07 and TD-11).
 
 ---
 
 ## TD-01: Password Hashing Algorithm
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Cadastro de usuário com e-mail e senha", "Login e controle de sessão do usuário", "Recuperação de senha: solicitação via e-mail → link com token → redefinição"
 
 **Context:** User registration requires securely storing passwords. The choice of hashing algorithm impacts security against brute-force/GPU attacks and runtime performance.
 
@@ -24,13 +46,19 @@
 - **Pros:** OWASP-recommended algorithm for new projects (2025+). Memory-hard — GPU/ASIC attacks are orders of magnitude more expensive. Three tunable parameters (memory, time, parallelism). Modern security standard.
 - **Cons:** Requires native compilation (uses C bindings — may need build tools in Docker). Slightly more complex configuration (memory/time/parallelism params). Less NestJS-specific documentation compared to bcrypt.
 
-**Recommendation:** **Argon2id** — For a greenfield project in 2026, Argon2id is the OWASP-recommended choice. The native build dependency is a one-time Docker setup cost. The project has no legacy constraints favoring bcrypt. OWASP minimum: 19MiB memory, 2 iterations.
+**Recommendation:** Option B (Argon2id) — For a greenfield project in 2026, Argon2id is the OWASP-recommended choice. The native build dependency is a one-time Docker setup cost. The project has no legacy constraints favoring bcrypt. OWASP minimum: 19MiB memory, 2 iterations.
 
 **Decision:** B (Argon2id)
+
+**Libraries:** argon2
 
 ---
 
 ## TD-02: Auth Library Approach
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Login e controle de sessão do usuário", "Logout"
 
 **Context:** NestJS offers two main paths for implementing JWT authentication: using the Passport.js integration (`@nestjs/passport`) or building custom guards directly with `@nestjs/jwt`. This affects code complexity, extensibility, and how auth strategies are organized.
 
@@ -48,13 +76,19 @@
 - **Pros:** Fewer dependencies (just `@nestjs/jwt`). Full control over the auth flow — no Passport abstractions. Simpler mental model — guard just verifies JWT, service handles login. Less boilerplate for a project that only needs email/password + JWT.
 - **Cons:** No plugin architecture for future OAuth/social login. Must manually implement what Passport provides out of the box. Less alignment with official NestJS documentation. Harder to add new auth strategies later.
 
-**Recommendation:** **Option A (@nestjs/passport)** — The project plan includes only email/password auth for now, but the plugin architecture costs little and future phases may add social login. Aligns with official NestJS docs, making onboarding and maintenance easier.
+**Recommendation:** Option A (@nestjs/passport) — The project plan includes only email/password auth for now, but the plugin architecture costs little and future phases may add social login. Aligns with official NestJS docs, making onboarding and maintenance easier.
 
-**Decision:** B (Custom guards with @nestjs/jwt only)
+**Decision:** B (Custom guards with @nestjs/jwt only) — Chosen over `@nestjs/passport` during implementation to keep the dependency surface smaller; social login is not on the near-term roadmap, so the plugin-architecture benefit did not justify the extra abstraction layer.
+
+**Libraries:** @nestjs/jwt
 
 ---
 
 ## TD-03: Refresh Token Strategy
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Login e controle de sessão do usuário", "Logout"
 
 **Context:** JWT access tokens should be short-lived (15min). A refresh token strategy is needed to maintain sessions without forcing re-login. The choice affects security, database load, and complexity. Depends on TD-02 (auth approach).
 
@@ -78,13 +112,17 @@
 - **Pros:** Single DB column per user — minimal storage. O(1) lookup per refresh. Bulk revocation is trivial (increment version). No blacklist table or cleanup needed.
 - **Cons:** All-or-nothing revocation — cannot revoke a single session/device without invalidating all. No theft detection. No per-device session management. Less granular than rotation or blacklist.
 
-**Recommendation:** **Option A (Refresh Token Rotation)** — Provides the strongest security model with automatic theft detection. The DB write overhead is acceptable for a video platform (auth refresh is infrequent vs. video operations). PostgreSQL is already in the stack, so no new infrastructure needed. Race conditions can be mitigated with a short grace period for the old token.
+**Recommendation:** Option A (Refresh Token Rotation) — Provides the strongest security model with automatic theft detection. The DB write overhead is acceptable for a video platform (auth refresh is infrequent vs. video operations). PostgreSQL is already in the stack, so no new infrastructure needed. Race conditions can be mitigated with a short grace period for the old token.
 
 **Decision:** A (Refresh Token Rotation)
 
 ---
 
 ## TD-04: Email Confirmation & Password Reset Tokens
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Confirmação de conta via e-mail com link de ativação", "Recuperação de senha: solicitação via e-mail → link com token → redefinição"
 
 **Context:** Two flows require tokens sent via email: account confirmation and password reset. The choice is between stateless JWT-based tokens (self-contained, verified by signature) and stateful random tokens stored in the database.
 
@@ -102,13 +140,17 @@
 - **Pros:** Revocable — can invalidate previous tokens when a new one is requested. Shorter URLs (hex-encoded 32 bytes = 64 chars). Token is opaque — no data leakage. Per-token revocation and usage tracking (used_at). Independent of JWT secret.
 - **Cons:** Requires a database table and cleanup job for expired tokens. DB lookup on every verification. Slightly more implementation work (table, hash storage, cleanup).
 
-**Recommendation:** **Option B (Random Opaque Tokens in DB)** — Revocability is important: when a user requests a new password reset, previous tokens should be invalidated. The DB table is trivial to implement, and the tokens table can also serve future needs (e.g., API keys). Keeps email tokens decoupled from the JWT auth system.
+**Recommendation:** Option B (Random Opaque Tokens in DB) — Revocability is important: when a user requests a new password reset, previous tokens should be invalidated. The DB table is trivial to implement, and the tokens table can also serve future needs (e.g., API keys). Keeps email tokens decoupled from the JWT auth system.
 
 **Decision:** B (Random Opaque Tokens in Database)
 
 ---
 
 ## TD-05: Email Sending Infrastructure
+
+**Scope:** Backend
+
+**Capability:** Serviço de envio de e-mails transacionais
 
 **Context:** Phase 02 requires sending transactional emails: account confirmation and password recovery. The project needs an email sending solution compatible with NestJS. The architecture diagram mentions "Email Service (SMTP)" as a container.
 
@@ -132,13 +174,19 @@
 - **Pros:** Best developer experience — clean API, React Email support. Managed deliverability and IP reputation. No SMTP server setup needed. Free tier sufficient for development and small-scale production.
 - **Cons:** External service dependency — adds vendor lock-in. Requires internet access (no offline dev without mocking). Free tier limit may be constraining. Not SMTP-based — doesn't match the architecture diagram's "Email Service (SMTP)" container. API key management.
 
-**Recommendation:** **Option A (@nestjs-modules/mailer)** — Best NestJS integration with minimal boilerplate. Supports SMTP (matching the architecture diagram), works with MailHog/Mailpit for local development without external dependencies, and scales to any SMTP provider in production. Template engine support (Handlebars) simplifies email formatting. No vendor lock-in.
+**Recommendation:** Option A (@nestjs-modules/mailer) — Best NestJS integration with minimal boilerplate. Supports SMTP (matching the architecture diagram), works with MailHog/Mailpit for local development without external dependencies, and scales to any SMTP provider in production. Template engine support (Handlebars) simplifies email formatting. No vendor lock-in.
 
 **Decision:** A (@nestjs-modules/mailer)
+
+**Libraries:** @nestjs-modules/mailer, handlebars
 
 ---
 
 ## TD-06: Request Validation Library
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Cadastro de usuário com e-mail e senha", "Confirmação de conta via e-mail com link de ativação", "Login e controle de sessão do usuário", "Logout", "Recuperação de senha: solicitação via e-mail → link com token → redefinição"
 
 **Context:** Phase 02 introduces the first HTTP endpoints with user input (registration, login, password reset). A runtime validation library is needed to validate DTOs — rejecting invalid payloads before they reach the service layer. NestJS supports multiple approaches through its `ValidationPipe` and custom pipes.
 
@@ -156,13 +204,19 @@
 - **Pros:** Single source of truth — types and validation rules cannot drift. Functional, composable schemas. Growing ecosystem (~5M weekly downloads for Zod). Works well for shared validation (frontend + backend). No dependency on `reflect-metadata` or experimental decorators.
 - **Cons:** Requires `nestjs-zod` wrapper package (lower adoption than class-validator in NestJS). Different mental model from standard NestJS patterns — developers must learn Zod's API alongside NestJS. `createZodDto()` adds an abstraction layer. Less NestJS-specific documentation and examples. OpenAPI integration requires additional setup.
 
-**Recommendation:** **Option A (class-validator + class-transformer)** — This is a backend-only project (no shared schemas with frontend), so Zod's single-source-of-truth advantage is less impactful. class-validator is the documented NestJS approach, and the project already uses decorators extensively (TypeORM entities, NestJS DI). Fewer integration surprises with NestJS 11.
+**Recommendation:** Option A (class-validator + class-transformer) — This is a backend-only project (no shared schemas with frontend), so Zod's single-source-of-truth advantage is less impactful. class-validator is the documented NestJS approach, and the project already uses decorators extensively (TypeORM entities, NestJS DI). Fewer integration surprises with NestJS 11.
 
 **Decision:** A (class-validator + class-transformer)
+
+**Libraries:** class-validator, class-transformer
 
 ---
 
 ## TD-07: Error Response Standardization
+
+**Scope:** Cross-layer
+
+**Capability:** Transversal — covers: "Cadastro de usuário com e-mail e senha", "Confirmação de conta via e-mail com link de ativação", "Login e controle de sessão do usuário", "Logout", "Recuperação de senha: solicitação via e-mail → link com token → redefinição"
 
 **Context:** Phase 02 is the first phase introducing public HTTP endpoints. The error response format defined here becomes the contract for all subsequent phases. Consistent error responses are essential for frontend consumption and API usability. The choice affects how domain exceptions, validation errors, and framework errors are presented to clients.
 
@@ -186,13 +240,17 @@
 - **Pros:** Industry standard (IETF RFC). Self-documenting via `type` URI. Extensible — custom fields are allowed. Supported by API tooling (OpenAPI, Swagger). Future-proof for complex API ecosystems.
 - **Cons:** Overhead for a single-app project — `type` URIs need to be defined and maintained. More verbose response shape. NestJS has no built-in support — requires full custom implementation. Overkill for a project where the only consumer is a first-party Next.js frontend. Learning curve for developers unfamiliar with the RFC.
 
-**Recommendation:** **Option A (Custom Domain Exception Filter)** — Provides machine-readable error codes that the Next.js frontend can switch on, without the overhead of RFC 9457's URI-based type system. The project is single-consumer (first-party frontend), so a simple `{ statusCode, error, message }` format with domain codes balances clarity and simplicity. The custom filter cost is low — two small files.
+**Recommendation:** Option A (Custom Domain Exception Filter) — Provides machine-readable error codes that the Next.js frontend can switch on, without the overhead of RFC 9457's URI-based type system. The project is single-consumer (first-party frontend), so a simple `{ statusCode, error, message }` format with domain codes balances clarity and simplicity. The custom filter cost is low — two small files.
 
 **Decision:** A (Custom Domain Exception Filter)
 
 ---
 
 ## TD-08: Rate Limiting Strategy
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Cadastro de usuário com e-mail e senha", "Confirmação de conta via e-mail com link de ativação", "Login e controle de sessão do usuário", "Recuperação de senha: solicitação via e-mail → link com token → redefinição"
 
 **Context:** Auth endpoints (login, register, password reset) are prime targets for brute-force attacks. A rate limiting mechanism is needed to restrict the number of requests per IP within a time window. The project uses NestJS 11 with Express as the HTTP adapter.
 
@@ -210,13 +268,19 @@
 - **Pros:** Mature library (~8M weekly downloads). Built-in standard headers support (`RateLimit-*` per draft-8). `ipv6Subnet` handling for subnet-aware limiting. Large ecosystem of external stores. Simple middleware API.
 - **Cons:** Express middleware — does not integrate with NestJS's guard/decorator system. Cannot use `@SkipThrottle()` or `@Throttle()` decorators — must apply middleware per path. Applied in `main.ts` or as NestJS middleware — outside the module/DI system. Harder to scope to specific modules. No native support for NestJS execution context (WebSocket, GraphQL).
 
-**Recommendation:** **Option A (@nestjs/throttler)** — Native NestJS integration is decisive: the guard system allows scoping rate limiting to `AuthModule` only via module-level `APP_GUARD`, with `@SkipThrottle()` for exemptions. The project is single-instance with no distributed requirements, so in-memory storage is sufficient. Using express-rate-limit would bypass NestJS's DI and guard lifecycle for no clear benefit.
+**Recommendation:** Option A (@nestjs/throttler) — Native NestJS integration is decisive: the guard system allows scoping rate limiting to `AuthModule` only via module-level `APP_GUARD`, with `@SkipThrottle()` for exemptions. The project is single-instance with no distributed requirements, so in-memory storage is sufficient. Using express-rate-limit would bypass NestJS's DI and guard lifecycle for no clear benefit.
 
 **Decision:** A (@nestjs/throttler)
+
+**Libraries:** @nestjs/throttler
 
 ---
 
 ## TD-09: Refresh Token Format
+
+**Scope:** Backend
+
+**Capability:** Login e controle de sessão do usuário
 
 **Context:** TD-03 defined the refresh token strategy (rotation with family-based theft detection), but not the token format. Since every refresh operation requires a DB lookup (for rotation and reuse detection), the format choice is about what information the token carries, not whether DB access can be skipped. Depends on TD-02 (auth approach) and TD-03 (refresh strategy).
 
@@ -234,13 +298,19 @@
 - **Pros:** No data leakage — token is meaningless without DB. Short (64 chars hex). No signing infrastructure needed for refresh tokens.
 - **Cons:** Cannot extract any information without a DB query — even basic logging requires a lookup. Different handling from access tokens — two token formats in the codebase. No standard claims (`exp`, `jti`) — expiration must be tracked exclusively in DB.
 
-**Recommendation:** **Option B (Opaque)** — Since DB lookup is mandatory (TD-03), JWT signature adds no security value. Opaque tokens are shorter, leak no data, and are simpler to generate.
+**Recommendation:** Option B (Opaque) — Since DB lookup is mandatory (TD-03), JWT signature adds no security value. Opaque tokens are shorter, leak no data, and are simpler to generate.
 
 **Decision:** A (JWT) — Consistency with the access token format is preferred. The team wants a single token infrastructure using `@nestjs/jwt` for both access and refresh tokens. Payload data (`userId`, `tokenFamily`) simplifies logging and debugging. Data leakage risk is acceptable given HTTPS enforcement.
+
+**Libraries:** @nestjs/jwt
 
 ---
 
 ## TD-10: Channel Nickname Derivation, Sanitization & Collision Suffix
+
+**Scope:** Backend
+
+**Capability:** Criação automática do canal do usuário a partir do prefixo do e-mail
 
 **Context:** During registration (`SI-02.6`), `project-plan.md` specifies that a channel is automatically created using the email prefix, and `channels.nickname` has a `varchar(50)` unique constraint used as a URL slug. A technical rule is needed for allowed characters, handling prefixes that yield no valid characters, and resolving nickname collisions.
 
@@ -264,13 +334,17 @@
 - **Pros:** Virtually eliminates collisions and retry logic; uniform handle format with no empty-prefix edge cases.
 - **Cons:** Poorer UX — contradicts `project-plan.md`'s expectation that the email prefix becomes the initial channel identity; longer, less memorable URL slugs even when no collision exists.
 
-**Recommendation:** **Option A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix with pre-check + savepoint retry)** — Balances clean URL slugs derived from the email prefix with guaranteed `varchar(50)` bounds, resilient registration for edge-case email prefixes, clean avoidance of avoidable unique-constraint errors via indexed pre-check, and race-safe recovery via PostgreSQL unique constraints.
+**Recommendation:** Option A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix with pre-check + savepoint retry) — Balances clean URL slugs derived from the email prefix with guaranteed `varchar(50)` bounds, resilient registration for edge-case email prefixes, clean avoidance of avoidable unique-constraint errors via indexed pre-check, and race-safe recovery via PostgreSQL unique constraints.
 
 **Decision:** A (`[a-z0-9_]` sanitization, `user_<8>` fallback, and `_<3>` collision suffix with pre-check + savepoint retry)
 
 ---
 
 ## TD-11: Email Confirmation Endpoint HTTP Method
+
+**Scope:** Cross-layer
+
+**Capability:** Confirmação de conta via e-mail com link de ativação
 
 **Context:** Confirmation emails include a clickable link (`<a href="${APP_URL}/auth/confirm-email?token=...">`) that browsers always open via HTTP `GET`. Initially `SI-02.7` implemented `POST /auth/confirm-email` expecting `{ token }` in the JSON body, creating a mismatch with direct browser links before the frontend exists. Password reset (`POST /auth/reset-password`) still requires a JSON body because it carries `new_password`.
 
@@ -288,7 +362,7 @@
 - **Pros:** Strictly adheres to HTTP idempotency/safety semantics (`POST` for state mutation); URL fragment `#token=...` never hits server logs; resilient against email link scanners.
 - **Cons:** Cannot be confirmed directly via browser link until the Next.js frontend is initialized.
 
-**Recommendation:** **Option B (`POST` via frontend intermediary)** — Better HTTP semantics and token privacy once the frontend exists; **Option A** is pragmatic when direct browser-link confirmation against the API is desired before the frontend is built.
+**Recommendation:** Option B (`POST` via frontend intermediary) — Better HTTP semantics and token privacy once the frontend exists; Option A is pragmatic when direct browser-link confirmation against the API is desired before the frontend is built.
 
 **Decision:** A (`GET /auth/confirm-email?token=<token>`) — Chosen to align the API endpoint directly with the clickable confirmation link opened via `GET` in the browser (`SI-02.17`). `POST /auth/reset-password` remains `POST` with JSON body.
 
@@ -296,16 +370,16 @@
 
 ## Decisions Summary
 
-| ID    | Decision                            | Recommendation                                  | Choice                                                 |
-| ----- | ----------------------------------- | ----------------------------------------------- | ------------------------------------------------------ |
-| TD-01 | Password Hashing Algorithm          | Argon2id                                        | B (Argon2id)                                           |
-| TD-02 | Auth Library Approach               | @nestjs/passport + @nestjs/jwt                  | B (Custom guards with @nestjs/jwt only)                |
-| TD-03 | Refresh Token Strategy              | Rotation (stored in DB)                         | A (Refresh Token Rotation)                             |
-| TD-04 | Email Confirmation & Reset Tokens   | Random opaque tokens in DB                      | B (Random Opaque Tokens in Database)                   |
-| TD-05 | Email Sending Infrastructure        | @nestjs-modules/mailer                          | A (@nestjs-modules/mailer)                             |
-| TD-06 | Request Validation Library          | class-validator + class-transformer             | A (class-validator + class-transformer)                |
-| TD-07 | Error Response Standardization      | Custom Domain Exception Filter                  | A (Custom Domain Exception Filter)                     |
-| TD-08 | Rate Limiting Strategy              | @nestjs/throttler                               | A (@nestjs/throttler)                                  |
-| TD-09 | Refresh Token Format                | Opaque (random bytes)                           | A (JWT)                                                |
-| TD-10 | Channel Nickname & Collision Suffix | Option A (`[a-z0-9_]`, `user_<8>`, pre-check + `_<3>`) | A (`[a-z0-9_]`, `user_<8>`, pre-check + `_<3>`) |
-| TD-11 | Email Confirmation HTTP Method      | Option B (`POST` via frontend)                  | A (`GET /auth/confirm-email?token=<token>`)            |
+| ID    | Scope       | Decision                            | Recommendation                                         | Choice                                                 |
+| ----- | ----------- | ----------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| TD-01 | Backend     | Password Hashing Algorithm          | Argon2id                                               | B (Argon2id)                                           |
+| TD-02 | Backend     | Auth Library Approach               | @nestjs/passport + @nestjs/jwt                         | B (Custom guards with @nestjs/jwt only)                |
+| TD-03 | Backend     | Refresh Token Strategy              | Rotation (stored in DB)                                | A (Refresh Token Rotation)                             |
+| TD-04 | Backend     | Email Confirmation & Reset Tokens   | Random opaque tokens in DB                             | B (Random Opaque Tokens in Database)                   |
+| TD-05 | Backend     | Email Sending Infrastructure        | @nestjs-modules/mailer                                 | A (@nestjs-modules/mailer)                             |
+| TD-06 | Backend     | Request Validation Library          | class-validator + class-transformer                    | A (class-validator + class-transformer)                |
+| TD-07 | Cross-layer | Error Response Standardization      | Custom Domain Exception Filter                         | A (Custom Domain Exception Filter)                     |
+| TD-08 | Backend     | Rate Limiting Strategy              | @nestjs/throttler                                      | A (@nestjs/throttler)                                  |
+| TD-09 | Backend     | Refresh Token Format                | Opaque (random bytes)                                  | A (JWT)                                                |
+| TD-10 | Backend     | Channel Nickname & Collision Suffix | `[a-z0-9_]`, `user_<8>`, pre-check + `_<3>`            | A (`[a-z0-9_]`, `user_<8>`, pre-check + `_<3>`)        |
+| TD-11 | Cross-layer | Email Confirmation HTTP Method      | `POST` via frontend intermediary                       | A (`GET /auth/confirm-email?token=<token>`)            |

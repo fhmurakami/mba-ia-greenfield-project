@@ -1,3 +1,12 @@
+---
+kind: phase
+name: phase-02-auth-backend
+sources_mtime:
+  docs/phases/phase-02-auth-backend/context.md: "2026-12-16 09:45:44.656359713 -0300"
+  docs/phases/phase-02-auth-backend/library-refs.md: "2026-12-16 09:44:45.667690354 -0300"
+  docs/decisions/technical-decisions-auth-backend.md: "2026-12-15 11:59:02.679701564 -0300"
+---
+
 # Phase 02 — Cadastro, Login e Gerenciamento de Conta
 
 ## Objective
