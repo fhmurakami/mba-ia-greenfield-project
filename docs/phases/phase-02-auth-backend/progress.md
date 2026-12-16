@@ -1,4 +1,4 @@
-# Phase 02 — Cadastro, Login e Gerenciamento de Conta — Progress
+# phase-02-auth-backend — Progress
 
 **Status:** completed
 **SIs:** 17/17 completed

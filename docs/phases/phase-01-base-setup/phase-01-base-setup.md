@@ -1,3 +1,12 @@
+---
+kind: phase
+name: phase-01-base-setup
+sources_mtime:
+  docs/phases/phase-01-base-setup/context.md: "2026-12-16 09:06:30.323393474 -0300"
+  docs/phases/phase-01-base-setup/library-refs.md: "2026-12-16 09:05:41.239399932 -0300"
+  docs/decisions/technical-decisions-base-setup.md: "2026-12-15 11:58:01.701277648 -0300"
+---
+
 # Phase 01 — Configuracao Base do Projeto
 
 ## Objective
