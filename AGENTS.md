@@ -82,6 +82,11 @@ reviewing, etc.), decompose the request into its underlying subtasks and
 concerns, then identify which available skills match any of them and activate
 those skills.
 
+## Model Routing & Context Hygiene
+
+- Follow [docs/ai-workflow.md](docs/ai-workflow.md) for model tier selection (`reasoning` vs `balanced` vs `fast`) and effort levels across pipeline stages.
+- Run `/clear` between independent pipeline stages (`/research` → `/plan-context` → `/plan-build` → `/implement` → commit); all canonical state lives on disk under `docs/`.
+
 ## Library Documentation Lookup
 
 Before implementing any feature, you MUST use the **context7** MCP tool to look up the relevant library APIs and official documentation.
