@@ -159,7 +159,7 @@ For each affected scope, emit applicable subsections:
 - **A. Plan artifacts (manual review).** If grep `<old-parameter-value>` in the scope's `task-*.md` / `phase-*.md` / `progress.md` / `validation.md` returns ≥1 hit, list the files. The user typically updates these manually (or via `/plan-context <scope>` regeneration).
 - **B. Source-code consumers.** Project-wide `grep -rn <old-value>` filtered to each subproject's source root (e.g., `<subproject>/src/` for backend-flavored layouts, the subproject root itself for Next-style layouts) plus root-level config files (dependency manifests, build configs, lockfiles). List matches by file with line counts. The user edits manually (or via a focused `/implement` subtask if extensive).
 - **C. Tests potentially affected.** `grep -rn <old-value> --include='*.spec.*' --include='*.test.*'`. If zero matches, note the absence; if non-zero, list and warn that test updates may be required.
-- **D. Documentation.** Filtered to `*.md` outside `docs/decisions/`, `docs/phases/`, `docs/tasks/` (rules, CLAUDEs, READMEs).
+- **D. Documentation.** Filtered to `*.md` outside `docs/decisions/`, `docs/phases/`, `docs/tasks/` (rules, AGENTSs, READMEs).
 - **E. Pipeline (rode na ordem, conforme aplicável):**
   - `/plan-context <scope>` — emit when context.md exists for the scope and cited the doc in `sources_mtime`. Refreshes context.md to reflect the Revision.
   - `/plan-validate <scope>` — emit as sanity check companion to plan-context.

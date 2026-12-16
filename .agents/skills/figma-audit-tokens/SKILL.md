@@ -37,7 +37,7 @@ Out of scope:
 You need a `fileKey` and optionally a `nodeId`. Look in this order:
 
 1. **Skill args.** If the user pasted a Figma URL, fileKey, or nodeId when invoking, parse it first. URL parsing: `figma.com/design/:fileKey/:name?node-id=1-2` → `fileKey` is `:fileKey`, `nodeId` is `1:2` (convert `-` to `:`). **Branch URLs:** `figma.com/design/:fileKey/branch/:branchKey/:name` → preserve BOTH: emit `fileKey` (the main file) AND `branchKey` (the branch) as distinct fields in the JSON. Use `branchKey` as the operative key for `use_figma` API calls (it routes to the branch), but record `fileKey` for provenance so a future re-audit can reproduce the same context.
-2. **Project rules and docs.** Grep `.claude/rules/*.md`, any per-app `CLAUDE.md`, and the project README for a `figma.com/design/...` URL or an explicit `fileKey:` entry.
+2. **Project rules and docs.** Grep `.agents/rules/*.md`, any per-app `AGENTS.md`, and the project README for a `figma.com/design/...` URL or an explicit `fileKey:` entry.
 3. **Ask the user.** Only if the previous two turn up nothing.
 
 The `nodeId` matters less than the `fileKey` — variable collections live at the file level, so any node can anchor a first-pass scan. If nothing specific is known, the page root (`0:1`) works.
@@ -426,6 +426,7 @@ For each variable + selector combination:
 - **Missing in CSS** — CSS does not have the variable in **at least one** of the expected selectors (for multi-mode collections) OR has no entry anywhere (for single-mode collections). Emit `kind: "missing-in-css"` per the rules in 5d.i below.
 - **Missing in Figma** — Figma has no equivalent. No-op (rule #4).
 - **External-library alias** — the Figma side resolves to the sentinel `'MISSING_TARGET'` (returned by Step 3's `resolve` helper when `getVariableByIdAsync` returns `null`, typically because the variable points to a published external library not loaded in the current file). **Detect recursively:** for alias chains `A → B → C` where `C` (the leaf) is missing, the resolver returns nested `{ via: B, value: { via: C, value: 'MISSING_TARGET' } }`. Walk through `{ via, value }` wrappers — if ANY level resolves to the literal sentinel `'MISSING_TARGET'`, treat the entire chain as broken. (Implementation tip: a small helper `containsMissingTarget(v)` that recurses through wrappers keeps Step 5d's branch readable.) Skip drift/missing emission for this `(token, block)` pair. Append/merge into `external_library_aliases[]` with **one entry per affected token**, accumulating affected blocks (multi-mode case where only some modes resolve to `MISSING_TARGET`):
+
   ```json
   {
     "figma_source": "<collection>/<full-figma-name>",
