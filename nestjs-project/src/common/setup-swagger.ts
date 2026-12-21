@@ -6,6 +6,7 @@ import {
   SwaggerModule,
 } from '@nestjs/swagger';
 import swaggerConfig from '../config/swagger.config';
+import { ErrorResponseDto } from './dto/error-response.dto';
 
 export function buildOpenApiDocument<TServer = unknown>(
   app: INestApplication<TServer>,
@@ -32,7 +33,9 @@ export function buildOpenApiDocument<TServer = unknown>(
     .addSecurityRequirements('bearer')
     .build();
 
-  return SwaggerModule.createDocument(app, config);
+  return SwaggerModule.createDocument(app, config, {
+    extraModels: [ErrorResponseDto],
+  });
 }
 
 export function setupSwagger<TServer = unknown>(
