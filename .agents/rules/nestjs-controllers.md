@@ -24,6 +24,66 @@ description: "Controller conventions — REST compliance, global JWT/throttler d
 - Use plural nouns for resource collections (`@Controller('users')`, `@Controller('channels')`) and nest sub-resources cleanly (`@Controller('channels/:channelId/videos')`)
 - Keep `nestjs-project/api.http` updated whenever routes or request/response contracts are added or changed
 
+## OpenAPI Documentation
+
+Every controller must be documented with `@nestjs/swagger` decorators. Adding or modifying an endpoint without OpenAPI annotations — or without regenerating `nestjs-project/openapi.json` and `next-frontend/lib/api/schema.d.ts` — is incomplete, because `openapi.json` is the contract consumed by `next-frontend/`.
+
+### Class level
+
+- Annotate the controller with `@ApiTags('Resource')` and register the matching tag description via `.addTag(...)` in `nestjs-project/src/common/setup-swagger.ts`.
+
+### Method level
+
+Every handler must declare:
+
+- `@ApiOperation({ summary, description })` — concise `summary` and non-empty `description` explaining the endpoint's behavior.
+- `@ApiBody({ type, description })`, `@ApiQuery(...)`, or `@ApiParam(...)` with descriptions when applicable.
+- An explicit success response decorator (`@ApiOkResponse`, `@ApiCreatedResponse`, `@ApiNoContentResponse`) with a non-empty `description`, a named response DTO `type` (never an inline anonymous return type), and a concrete `example` when the response has a body. `204 No Content` responses carry no body and must not declare `type` or `schema`.
+- An explicit error response decorator (`@ApiBadRequestResponse`, `@ApiUnauthorizedResponse`, `@ApiForbiddenResponse`, `@ApiConflictResponse`, `@ApiTooManyRequestsResponse`, etc.) for **every** predictable error status, using `type: ErrorResponseDto`, a non-empty `description`, and concrete `example` or `examples` reflecting real domain error codes (`VALIDATION_ERROR`, `EMAIL_ALREADY_EXISTS`, `INVALID_CREDENTIALS`, etc.).
+
+```typescript
+@Public()
+@ApiSecurity({})
+@Post('register')
+@ApiOperation({
+  summary: 'Register a new user account',
+  description:
+    'Creates a new user account in unconfirmed state and sends an email confirmation link.',
+})
+@ApiBody({ type: RegisterDto, description: 'Credentials for creating the new user account.' })
+@ApiCreatedResponse({
+  description: 'User account created successfully; confirmation email dispatched.',
+  type: AuthUserResponseDto,
+  example: { id: '550e8400-e29b-41d4-a716-446655440000', email: 'user@example.com' },
+})
+@ApiConflictResponse({
+  description: 'An account with the provided email already exists.',
+  type: ErrorResponseDto,
+  example: {
+    statusCode: 409,
+    error: 'EMAIL_ALREADY_EXISTS',
+    message: 'Email is already registered',
+  },
+})
+register(@Body() dto: RegisterDto): Promise<AuthUserResponseDto> { ... }
+```
+
+### Shared error envelope
+
+All error responses must reference the shared `ErrorResponseDto` (`nestjs-project/src/common/dto/error-response.dto.ts`) via `type: ErrorResponseDto`. Do not invent ad-hoc error shapes or inline error schemas — every endpoint returns the standardized `{ statusCode, error, message }` envelope.
+
+### Authentication metadata
+
+`DocumentBuilder` in `src/common/setup-swagger.ts` registers global Bearer JWT security (`addSecurityRequirements('bearer')`):
+
+- **Protected handlers** (without `@Public()`) must include `@ApiBearerAuth()`.
+- **Public handlers** (with `@Public()`) must include `@ApiSecurity({})` to clear the global Bearer requirement and must **not** include `@ApiBearerAuth()`.
+
+### Contract sync & canonical example
+
+- Whenever routes or OpenAPI metadata change, regenerate `nestjs-project/openapi.json` (`npm run openapi:generate` inside `nestjs-api`) and sync `next-frontend/lib/api/schema.d.ts` (`npm run api:types` in `next-frontend/`).
+- Canonical reference: `nestjs-project/src/auth/auth.controller.ts`.
+
 ## Thin Delegation — No `try/catch` in Controllers
 
 Controllers receive HTTP requests, delegate to services, and return the response. Never wrap service calls in `try/catch` or return manually crafted `{ error: '...' }` objects — let exceptions propagate naturally to the global exception filters registered in `configureApp(app)`:
