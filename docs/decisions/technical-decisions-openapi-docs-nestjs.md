@@ -77,6 +77,9 @@ _Subprojects in scope:_
 **Decision:** Option A
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-20 — Require explicit `@ApiProperty`/`@Api*Response` descriptions, examples, formats, and per-status payload/error metadata alongside the CLI plugin. Rationale: bare CLI plugin defaults (`introspectComments: false` and generic `ErrorResponseDto` decorators) emitted a generic `openapi.json` with empty status descriptions, undocumented query/body parameters, and no concrete response or domain-error examples.
+
 ---
 
 ## TD-03: Interactive API Documentation UI
