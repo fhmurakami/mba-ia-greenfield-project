@@ -48,18 +48,12 @@ describe('OpenAPI / Swagger (e2e)', () => {
       expect(doc.info.title).toBe('StreamTube API');
       expect(doc.info.description?.trim().length).toBeGreaterThan(0);
       expect(doc.servers?.length).toBeGreaterThan(0);
-      expect(doc.tags).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            name: 'Auth',
-            description: expect.stringMatching(/\S/),
-          }),
-          expect.objectContaining({
-            name: 'Health',
-            description: expect.stringMatching(/\S/),
-          }),
-        ]),
-      );
+
+      const authTag = doc.tags?.find((tag) => tag.name === 'Auth');
+      const healthTag = doc.tags?.find((tag) => tag.name === 'Health');
+      expect(authTag?.description?.trim()).toMatch(/\S/);
+      expect(healthTag?.description?.trim()).toMatch(/\S/);
+
       expect(doc.components?.securitySchemes?.bearer).toMatchObject({
         type: 'http',
         scheme: 'bearer',
@@ -120,13 +114,9 @@ describe('OpenAPI / Swagger (e2e)', () => {
         expect(Object.keys(properties).length).toBeGreaterThan(0);
 
         for (const [propName, propDef] of Object.entries(properties)) {
-          expect({
-            schema: `${schemaName}.${propName}`,
-            description: propDef.description?.trim(),
-          }).toEqual({
-            schema: `${schemaName}.${propName}`,
-            description: expect.stringMatching(/\S/),
-          });
+          expect(
+            `${schemaName}.${propName}: ${propDef.description?.trim() ?? ''}`,
+          ).toMatch(new RegExp(`^${schemaName}\\.${propName}: \\S`));
           expect(propDef.example).toBeDefined();
         }
       }
@@ -171,15 +161,13 @@ describe('OpenAPI / Swagger (e2e)', () => {
             continue;
           }
 
-          expect({
-            op: `${method.toUpperCase()} ${pathKey}`,
-            summary: operation.summary?.trim(),
-            description: operation.description?.trim(),
-          }).toEqual({
-            op: `${method.toUpperCase()} ${pathKey}`,
-            summary: expect.stringMatching(/\S/),
-            description: expect.stringMatching(/\S/),
-          });
+          const opLabel = `${method.toUpperCase()} ${pathKey}`;
+          expect(`${opLabel}: ${operation.summary?.trim() ?? ''}`).toMatch(
+            /: \S/,
+          );
+          expect(`${opLabel}: ${operation.description?.trim() ?? ''}`).toMatch(
+            /: \S/,
+          );
 
           if (operation.requestBody) {
             expect(operation.requestBody.description?.trim()).toMatch(/\S/);
@@ -188,13 +176,9 @@ describe('OpenAPI / Swagger (e2e)', () => {
           const responses = operation.responses ?? {};
           expect(Object.keys(responses).length).toBeGreaterThan(0);
           for (const [status, resDef] of Object.entries(responses)) {
-            expect({
-              op: `${method.toUpperCase()} ${pathKey} [${status}]`,
-              description: resDef.description?.trim(),
-            }).toEqual({
-              op: `${method.toUpperCase()} ${pathKey} [${status}]`,
-              description: expect.stringMatching(/\S/),
-            });
+            expect(
+              `${opLabel} [${status}]: ${resDef.description?.trim() ?? ''}`,
+            ).toMatch(/: \S/);
           }
         }
       }
@@ -202,15 +186,15 @@ describe('OpenAPI / Swagger (e2e)', () => {
       const confirmEmailOp = doc.paths['/auth/confirm-email']
         ?.get as OperationLike;
       expect(confirmEmailOp.parameters).toHaveLength(1);
-      expect(confirmEmailOp.parameters?.[0]).toMatchObject({
+      const tokenParam = confirmEmailOp.parameters?.[0];
+      expect(tokenParam).toMatchObject({
         name: 'token',
         in: 'query',
         required: true,
-        description: expect.stringMatching(/\S/),
-        schema: expect.objectContaining({
-          example: expect.stringMatching(/\S/),
-        }),
       });
+      expect(tokenParam?.description?.trim()).toMatch(/\S/);
+      expect(typeof tokenParam?.schema?.example).toBe('string');
+      expect(String(tokenParam?.schema?.example).trim()).toMatch(/\S/);
 
       const registerOp = doc.paths['/auth/register']?.post as OperationLike;
       expect(

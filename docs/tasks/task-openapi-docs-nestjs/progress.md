@@ -1,6 +1,6 @@
 # task-openapi-docs-nestjs — Progress
 
-**Status:** in_progress
+**Status:** completed
 **SIs:** 7/7 completed
 
 ### SI-1 — Infra: Instalar `@nestjs/swagger` e configurar CLI plugin + transformer `ts-jest`
