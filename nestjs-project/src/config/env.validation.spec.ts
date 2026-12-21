@@ -5,6 +5,7 @@ interface ValidatedEnv {
   JWT_REFRESH_EXPIRATION: string;
   THROTTLE_TTL_MS: number;
   THROTTLE_LIMIT: number;
+  SWAGGER_ENABLED?: boolean;
 }
 
 const validBaseEnv = {
@@ -114,6 +115,48 @@ describe('envValidationSchema (rate limiting)', () => {
 
       expect(result.error).toBeDefined();
       expect(result.error?.message).toContain('THROTTLE_LIMIT');
+    },
+  );
+});
+
+describe('envValidationSchema (SWAGGER_ENABLED)', () => {
+  it('should allow SWAGGER_ENABLED to be omitted', () => {
+    const result = envValidationSchema.validate(validBaseEnv);
+
+    expect(result.error).toBeUndefined();
+    const value = result.value as ValidatedEnv;
+    expect(value.SWAGGER_ENABLED).toBeUndefined();
+  });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    [true, true],
+    [false, false],
+  ])(
+    'should accept valid boolean SWAGGER_ENABLED "%s"',
+    (rawValue, expected) => {
+      const result = envValidationSchema.validate({
+        ...validBaseEnv,
+        SWAGGER_ENABLED: rawValue,
+      });
+
+      expect(result.error).toBeUndefined();
+      const value = result.value as ValidatedEnv;
+      expect(value.SWAGGER_ENABLED).toBe(expected);
+    },
+  );
+
+  it.each(['invalid', 'yes', '1', '0'])(
+    'should reject non-boolean SWAGGER_ENABLED "%s"',
+    (invalidValue) => {
+      const result = envValidationSchema.validate({
+        ...validBaseEnv,
+        SWAGGER_ENABLED: invalidValue,
+      });
+
+      expect(result.error).toBeDefined();
+      expect(result.error?.message).toContain('SWAGGER_ENABLED');
     },
   );
 });
