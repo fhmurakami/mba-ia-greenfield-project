@@ -9,6 +9,7 @@ import appConfig from './config/app.config';
 import authConfig from './config/auth.config';
 import databaseConfig from './config/database.config';
 import mailConfig from './config/mail.config';
+import swaggerConfig from './config/swagger.config';
 import { envValidationSchema } from './config/env.validation';
 import { MailModule } from './mail/mail.module';
 import { UsersModule } from './users/users.module';
@@ -17,7 +18,7 @@ import { UsersModule } from './users/users.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, databaseConfig, authConfig, mailConfig],
+      load: [appConfig, databaseConfig, authConfig, mailConfig, swaggerConfig],
       validationSchema: envValidationSchema,
       validationOptions: {
         allowUnknown: true,

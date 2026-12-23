@@ -1,0 +1,975 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/": {
+      "get": {
+        "description": "Public liveness endpoint that returns a plain-text greeting when the API process is running.",
+        "operationId": "AppController_getHello",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "API is reachable and responding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "example": "Hello World!"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Health check greeting",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "description": "Creates a new user account in unconfirmed state and sends an email confirmation link.",
+        "operationId": "AuthController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "description": "Credentials for creating the new user account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "User account created successfully; confirmation email dispatched.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthUserResponseDto"
+                },
+                "example": {
+                  "id": "550e8400-e29b-41d4-a716-446655440000",
+                  "email": "user@example.com"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "email must be an email",
+                    "password must be longer than or equal to 8 characters"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An account with the provided email already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 409,
+                  "error": "EMAIL_ALREADY_EXISTS",
+                  "message": "Email is already registered"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Register a new user account",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/confirm-email": {
+      "get": {
+        "description": "Validates and consumes the single-use email confirmation token delivered during registration.",
+        "operationId": "AuthController_confirmEmail",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "query",
+            "description": "Single-use email confirmation token sent to the user email address.",
+            "schema": {
+              "example": "c4f9b2e1a8d74c6391e0f2a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Email confirmed successfully."
+          },
+          "400": {
+            "description": "Query parameters failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "token should not be empty"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Confirmation token is invalid, already used, or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "examples": {
+                  "invalidToken": {
+                    "summary": "Invalid or already used token",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "INVALID_TOKEN",
+                      "message": "Invalid or already used token"
+                    }
+                  },
+                  "tokenExpired": {
+                    "summary": "Expired confirmation token",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "TOKEN_EXPIRED",
+                      "message": "Token has expired"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Confirm user email address with token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/resend-confirmation": {
+      "post": {
+        "description": "Issues a fresh confirmation token for an unconfirmed account. Always returns 204 to prevent account enumeration.",
+        "operationId": "AuthController_resendConfirmation",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "description": "Email address of the unconfirmed account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendConfirmationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Confirmation request processed (non-enumerating)."
+          },
+          "400": {
+            "description": "Request payload failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "email must be an email"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Resend email confirmation link",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "description": "Verifies user credentials for a confirmed account and issues a JWT access token and refresh token pair.",
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "description": "Email and password credentials for authentication.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authentication succeeded; access and refresh tokens issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensResponseDto"
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20ifQ.signature",
+                  "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJqdGkiOiI5YjFkZWI0ZC0zYjdmLTRiYWQtOWJkZC0yYjBkN2IzZGNiNmQifQ.signature"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "email must be an email",
+                    "password should not be empty"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Email or password is incorrect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "error": "INVALID_CREDENTIALS",
+                  "message": "Invalid email or password"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account email address has not been confirmed yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 403,
+                  "error": "EMAIL_NOT_CONFIRMED",
+                  "message": "Email not confirmed"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Authenticate user and issue token pair",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "description": "Validates and revokes the provided refresh token, issuing a new access and refresh token pair. Reusing a revoked token revokes all active sessions for the user.",
+        "operationId": "AuthController_refresh",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "description": "Current refresh token to rotate.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Refresh token rotated; new token pair issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokensResponseDto"
+                },
+                "example": {
+                  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20ifQ.signature",
+                  "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJqdGkiOiI5YjFkZWI0ZC0zYjdmLTRiYWQtOWJkZC0yYjBkN2IzZGNiNmQifQ.signature"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "refresh_token should not be empty"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refresh token is invalid, expired, or has been reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "examples": {
+                  "invalidToken": {
+                    "summary": "Invalid or already used refresh token",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "INVALID_TOKEN",
+                      "message": "Invalid or already used token"
+                    }
+                  },
+                  "tokenExpired": {
+                    "summary": "Expired refresh token",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "TOKEN_EXPIRED",
+                      "message": "Token has expired"
+                    }
+                  },
+                  "tokenReuseDetected": {
+                    "summary": "Revoked refresh token reuse detected",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "TOKEN_REUSE_DETECTED",
+                      "message": "Token reuse detected — all sessions revoked"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Rotate refresh token and issue new token pair",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "description": "Revokes every active refresh token belonging to the authenticated user.",
+        "operationId": "AuthController_logout",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "All refresh tokens revoked; user logged out."
+          },
+          "401": {
+            "description": "Missing, invalid, or expired Bearer access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "error": "Unauthorized",
+                  "message": "Missing authentication token"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke all refresh tokens for current user",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "description": "Returns the identifier and email of the currently authenticated user from the verified Bearer JWT access token.",
+        "operationId": "AuthController_me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Authenticated user profile returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthUserResponseDto"
+                },
+                "example": {
+                  "id": "550e8400-e29b-41d4-a716-446655440000",
+                  "email": "user@example.com"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired Bearer access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 401,
+                  "error": "Unauthorized",
+                  "message": "Missing authentication token"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get authenticated user profile",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/forgot-password": {
+      "post": {
+        "description": "Generates a single-use password reset token and emails a reset link if the account exists. Always returns 204 to prevent account enumeration.",
+        "operationId": "AuthController_forgotPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "description": "Email address of the account requesting password recovery.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password reset request processed (non-enumerating)."
+          },
+          "400": {
+            "description": "Request payload failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "email must be an email"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Request password reset email",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/reset-password": {
+      "post": {
+        "description": "Validates and consumes the single-use password reset token, updates the user password, and revokes all active refresh tokens.",
+        "operationId": "AuthController_resetPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "description": "Password reset token and new account password.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password updated and existing sessions revoked."
+          },
+          "400": {
+            "description": "Request payload failed input validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 400,
+                  "error": "VALIDATION_ERROR",
+                  "message": [
+                    "token should not be empty",
+                    "new_password must be longer than or equal to 8 characters"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Password reset token is invalid, already used, or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "examples": {
+                  "invalidToken": {
+                    "summary": "Invalid or already used reset token",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "INVALID_TOKEN",
+                      "message": "Invalid or already used token"
+                    }
+                  },
+                  "tokenExpired": {
+                    "summary": "Expired password reset token",
+                    "value": {
+                      "statusCode": 401,
+                      "error": "TOKEN_EXPIRED",
+                      "message": "Token has expired"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for authentication endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                },
+                "example": {
+                  "statusCode": 429,
+                  "error": "Too Many Requests",
+                  "message": "ThrottlerException: Too Many Requests"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Reset password using reset token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "StreamTube API",
+    "description": "REST API for the StreamTube video-sharing platform. Protected routes require a Bearer JWT access token issued by POST /auth/login or POST /auth/refresh. Error responses follow the standardized { statusCode, error, message } contract.",
+    "version": "1.0",
+    "contact": {}
+  },
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "User registration, email confirmation, JWT authentication, refresh token rotation, and password recovery."
+    },
+    {
+      "name": "Health",
+      "description": "Service availability and liveness checks."
+    }
+  ],
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Local development server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "JWT access token returned by POST /auth/login or POST /auth/refresh."
+      }
+    },
+    "schemas": {
+      "RegisterDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email address for the new account (normalized to lowercase).",
+            "example": "user@example.com"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "description": "Account password (between 8 and 128 characters).",
+            "format": "password",
+            "example": "Str0ngP@ssword!"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "AuthUserResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier of the user.",
+            "format": "uuid",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "email": {
+            "type": "string",
+            "description": "Registered email address of the user.",
+            "format": "email",
+            "example": "user@example.com"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ]
+      },
+      "ErrorResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number",
+            "description": "HTTP status code corresponding to the error.",
+            "example": 400
+          },
+          "error": {
+            "type": "string",
+            "description": "Machine-readable error code in UPPER_SNAKE_CASE (e.g., VALIDATION_ERROR, INVALID_CREDENTIALS) or standard HTTP error phrase.",
+            "example": "VALIDATION_ERROR"
+          },
+          "message": {
+            "description": "Human-readable error detail, or list of field validation errors when error is VALIDATION_ERROR.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "example": [
+              "email must be an email"
+            ]
+          }
+        },
+        "required": [
+          "statusCode",
+          "error",
+          "message"
+        ]
+      },
+      "ResendConfirmationDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email address of the unconfirmed account to receive a new confirmation link.",
+            "example": "user@example.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Registered email address of the user.",
+            "example": "user@example.com"
+          },
+          "password": {
+            "type": "string",
+            "description": "Account password.",
+            "format": "password",
+            "example": "Str0ngP@ssword!"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "AuthTokensResponseDto": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Short-lived JWT access token sent in the Authorization Bearer header.",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20ifQ.signature"
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "Refresh token used to obtain a rotated token pair via POST /auth/refresh.",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJqdGkiOiI5YjFkZWI0ZC0zYjdmLTRiYWQtOWJkZC0yYjBkN2IzZGNiNmQifQ.signature"
+          }
+        },
+        "required": [
+          "access_token",
+          "refresh_token"
+        ]
+      },
+      "RefreshTokenDto": {
+        "type": "object",
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "description": "Valid, non-revoked refresh token issued by POST /auth/login or POST /auth/refresh.",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1NTBlODQwMC1lMjliLTQxZDQtYTcxNi00NDY2NTU0NDAwMDAiLCJqdGkiOiI5YjFkZWI0ZC0zYjdmLTRiYWQtOWJkZC0yYjBkN2IzZGNiNmQifQ.signature"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ]
+      },
+      "ForgotPasswordDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "description": "Email address associated with the account requesting a password reset.",
+            "example": "user@example.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "ResetPasswordDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Single-use password reset token delivered to the user email address.",
+            "example": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d"
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "description": "New account password (between 8 and 128 characters).",
+            "format": "password",
+            "example": "NewStr0ngP@ssword!"
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ]
+}
