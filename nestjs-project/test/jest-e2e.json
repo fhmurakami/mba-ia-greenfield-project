@@ -5,6 +5,14 @@
   "testRegex": ".e2e-spec.ts$",
   "maxWorkers": 1,
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.(t|j)s$": [
+      "ts-jest",
+      {
+        "tsconfig": "<rootDir>/tsconfig.e2e.json",
+        "astTransformers": {
+          "before": ["<rootDir>/swagger-plugin.transformer.js"]
+        }
+      }
+    ]
   }
 }

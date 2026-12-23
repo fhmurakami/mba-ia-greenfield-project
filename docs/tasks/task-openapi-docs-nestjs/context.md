@@ -2,9 +2,11 @@
 kind: task
 name: task-openapi-docs-nestjs
 sources_mtime:
-  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-16 17:56:37.806236628 -0300"
+  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-20 19:11:15.138684629 -0300"
   docs/decisions/technical-decisions-auth-backend.md: "2026-12-16 10:06:41.361582897 -0300"
+  docs/decisions/technical-decisions-base-setup.md: "2026-12-16 10:06:41.364350836 -0300"
   docs/phases/phase-02-auth-backend/context.md: "2026-12-16 10:06:41.364928161 -0300"
+  .agents/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-02 02:46:37.580613941 -0300"
 ---
 
 # task-openapi-docs-nestjs — Context
@@ -15,13 +17,14 @@ OpenAPI specification and documentation architecture for the Nest.js backend: sp
 
 ## Decisions Index
 
-| Ref                       | Source | Scope       | Topic                                           | Status  | Decision | Libraries |
-| ------------------------- | ------ | ----------- | ----------------------------------------------- | ------- | -------- | --------- |
-| openapi-docs-nestjs/TD-01 | ad-hoc | Backend     | OpenAPI Specification Generation Approach       | decided | Option A | @nestjs/swagger    |
-| openapi-docs-nestjs/TD-02 | ad-hoc | Backend     | Schema & Operation Metadata Extraction Strategy | decided | Option A | —                  |
-| openapi-docs-nestjs/TD-03 | ad-hoc | Backend     | Interactive API Documentation UI                | decided | Option A | —                  |
-| openapi-docs-nestjs/TD-04 | ad-hoc | Backend     | Runtime Exposure Policy & Environment Gating    | decided | Option A | —                  |
-| openapi-docs-nestjs/TD-05 | ad-hoc | Cross-layer | OpenAPI Spec Artifact & Frontend Contract Sync  | decided | Option A | openapi-typescript |
+| Ref | Source | Scope | Topic | Status | Decision | Libraries |
+|-----|--------|-------|-------|--------|----------|-----------|
+| openapi-docs-nestjs/TD-01 | ad-hoc | Backend | OpenAPI Specification Generation Approach | decided | A | @nestjs/swagger |
+| openapi-docs-nestjs/TD-02 | ad-hoc | Backend | Schema & Operation Metadata Extraction Strategy | decided | A | — |
+|     └─ Last revision: 2026-12-20 — Require explicit `@ApiProperty`/`@Api*Response` descriptions, examples, formats… | | | | | | |
+| openapi-docs-nestjs/TD-03 | ad-hoc | Backend | Interactive API Documentation UI | decided | A | — |
+| openapi-docs-nestjs/TD-04 | ad-hoc | Backend | Runtime Exposure Policy & Environment Gating | decided | A | — |
+| openapi-docs-nestjs/TD-05 | ad-hoc | Cross-layer | OpenAPI Spec Artifact & Frontend Contract Sync | decided | A | openapi-typescript |
 
 _Source files:_
 
@@ -38,6 +41,9 @@ _Source files:_
 
 **Recommendation:** With five feature phases (03–07) of video, channel, comment, and search DTOs still ahead, `classValidatorShim: true` prevents triple-declaration drift between TypeScript types, `class-validator`, and OpenAPI at the one-time cost of a ~15-line `ts-jest` AST transformer shared with `nest-cli.json`.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-20 — Require explicit `@ApiProperty`/`@Api*Response` descriptions, examples, formats, and per-status payload/error metadata alongside the CLI plugin. Rationale: bare CLI plugin defaults (`introspectComments: false` and generic `ErrorResponseDto` decorators) emitted a generic `openapi.json` with empty status descriptions, undocumented query/body parameters, and no concrete response or domain-error examples.
 
 ### openapi-docs-nestjs/TD-03
 
@@ -111,6 +117,26 @@ _Source files:_
 **Recommendation:** Better HTTP semantics and token privacy once the frontend exists; Option A is pragmatic when direct browser-link confirmation against the API is desired before the frontend is built.
 **Libraries:** —
 
+### base-setup/TD-01
+
+**Recommendation:** Official, core-team-maintained, guaranteed NestJS 11 compatibility. The `registerAs()` factory pattern solves the TypeORM CLI sharing problem: the factory function can be imported as a plain function by `data-source.ts` while also serving as a DI injection token inside NestJS. Building a custom module recreates solved functionality; third-party packages carry maintenance risk.
+**Libraries:** @nestjs/config
+
+### base-setup/TD-02
+
+**Recommendation:** First-class integration with `@nestjs/config` via `validationSchema`, requiring zero custom wiring. Handles string-to-number coercion natively. Using a different tool for env validation vs. request validation is reasonable — env config is validated once at startup, DTOs are validated per-request. Zod is elegant but adds a third validation paradigm to the project.
+**Libraries:** joi
+
+### base-setup/TD-03
+
+**Recommendation:** The project roadmap explicitly calls for auth, email, and storage in upcoming phases. Namespaced configs provide clear file boundaries per domain, typed injection via `ConfigType<typeof databaseConfig>`, and natural scalability. The `registerAs()` factory is dual-purpose: DI token inside NestJS and plain importable function for `data-source.ts`.
+**Libraries:** —
+
+### base-setup/TD-04
+
+**Recommendation:** Natural outcome of choosing `@nestjs/config` with `registerAs`. The factory is already callable by design. `data-source.ts` imports it, calls `dotenv.config()`, then calls the factory. Zero duplication, minimal code, no extra abstraction.
+**Libraries:** —
+
 ## Inherited Conventions
 
 - Backend config uses `@nestjs/config` with namespaced `registerAs(name, () => ({...}))` factories — one file per domain in `src/config/`. _(from phase 02)_
@@ -124,6 +150,11 @@ _Source files:_
 
 _No inherited deferred capabilities._
 
+## UI Inventory
+
+_Frontend-runtime only — no screen inventory needed for this phase.
+Run /screen-inventory openapi-docs-nestjs if a UI surface is added in a future revision._
+
 ## Non-UI / Deferred Capabilities
 
 _None._
@@ -132,22 +163,22 @@ _None._
 
 ### nestjs-project
 
-| Artifact type                                  | Required layers                                                                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Entity (`*.entity.ts`)                         | Integration (`*.entity.integration-spec.ts`): constraints, defaults, `select: false`             |
-| Service with branching + DB                    | Unit: branch logic (mock repo) + Integration (`*.integration-spec.ts`): DB contract              |
-| Service with DB only (no branching)            | Integration (`*.integration-spec.ts`): DB contract                                               |
-| Service with configured lib (JWT, cache)       | Unit: real lib with test config                                                                  |
-| Service with side-effect dep (email, storage)  | Integration (`*.integration-spec.ts`): real capture service (Mailpit) or local adapter           |
-| Module with configured imports                 | Compilation test: `*.module.spec.ts` (no DB) or `*.module.integration-spec.ts` (connects to DB)  |
-| Controller                                     | E2E only — do NOT write unit tests                                                               |
-| DTO                                            | E2E: validation wiring test per endpoint (plus `forbidNonWhitelisted` / critical security rules) |
-| Guard (custom `@nestjs/jwt` or service-backed) | Unit (with real `JwtModule` or mocked service) + E2E                                             |
-| Strategy (Passport, if ever introduced)        | E2E via guard                                                                                    |
-| Pipe (custom transformation/validation)        | Unit                                                                                             |
-| Interceptor (response transform, logging)      | Unit and/or E2E                                                                                  |
-| Exception Filter                               | Unit + E2E                                                                                       |
-| Middleware                                     | E2E                                                                                              |
+| Artifact type | Required layers |
+|---------------|-----------------|
+| Entity (`*.entity.ts`) | Integration (`*.entity.integration-spec.ts`): constraints, defaults, `select: false` |
+| Service with branching + DB | Unit: branch logic (mock repo) + Integration (`*.integration-spec.ts`): DB contract |
+| Service with DB only (no branching) | Integration (`*.integration-spec.ts`): DB contract |
+| Service with configured lib (JWT, cache) | Unit: real lib with test config |
+| Service with side-effect dep (email, storage) | Integration (`*.integration-spec.ts`): real capture service (Mailpit) or local adapter |
+| Module with configured imports | Compilation test: `*.module.spec.ts` (no DB) or `*.module.integration-spec.ts` (connects to DB) |
+| Controller | E2E only — do NOT write unit tests |
+| DTO | E2E: validation wiring test per endpoint (plus `forbidNonWhitelisted` / critical security rules) |
+| Guard (custom `@nestjs/jwt` or service-backed) | Unit (with real `JwtModule` or mocked service) + E2E |
+| Strategy (Passport, if ever introduced) | E2E via guard |
+| Pipe (custom transformation/validation) | Unit |
+| Interceptor (response transform, logging) | Unit and/or E2E |
+| Exception Filter | Unit + E2E |
+| Middleware | E2E |
 
 ### next-frontend
 
