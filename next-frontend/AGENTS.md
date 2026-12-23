@@ -37,32 +37,125 @@ Before the final response, run one reporting pass. If candidates remain, run `np
 
 <!-- END:nextjs-agent-feedback -->
 
-# StreamTube Frontend & Design System Rules
+# AGENTS.md
 
-## Tech Stack & Commands
+## Development Environment & Environment Variables
 
-- **Stack:** Next.js App Router (RSC by default, Turbopack), React 19, TypeScript (`strict: true`), Tailwind CSS v4 (`@tailwindcss/turbopack`), `tw-animate-css`, `shadcn` (`radix-nova`), unified `radix-ui`, `class-variance-authority` (`cva`), and `cn` (`cn/config`). Check `package.json` for exact versions.
-
-Run from `next-frontend/`:
+This project runs inside Docker (`next-frontend/Dockerfile.dev` + `next-frontend/compose.yaml`). Always use the `next-frontend` container for development commands (pass `-f next-frontend/compose.yaml` when running from the monorepo root, and `-T` for non-interactive commands):
 
 ```bash
-npm run dev         # Dev server (run in background/daemon mode only when explicitly requested)
-npm run build       # Production build
-npm run typecheck   # TypeScript check (tsc --noEmit) — MUST exit 0
-npm run lint        # ESLint — MUST pass cleanly
+# Start container (keeps idle dev container up; does NOT start Next.js server)
+docker compose -f next-frontend/compose.yaml up -d
+docker compose -f next-frontend/compose.yaml ps
+
+# Install dependencies (first time or when adding packages)
+docker compose -f next-frontend/compose.yaml exec -T next-frontend npm install
+
+# Run the dev server (only when explicitly requested, in background/daemon mode)
+docker compose -f next-frontend/compose.yaml exec -T next-frontend npm run dev
 ```
 
-## 1. Project Structure & Conventions
+- **Default Startup Behavior:** Starting the environment means starting **only the container** (`up -d`) — `Dockerfile.dev` runs `tail -f /dev/null`, keeping the container alive **without** booting Next.js. **Never** start `npm run dev` or `npm run start` automatically unless the user explicitly asks to run/serve the frontend. When `npm run dev` is started on demand, verify it serves before claiming success (`curl -I http://localhost:3001` — expect `HTTP/1.1 200 OK`). Builds, linting, typechecking, and OpenAPI type generation (`npm run api:types`) run **completely offline** without requiring the backend Docker stack (`db`, `mailpit`, `nestjs-api`) to be running.
+- **Service & Port Mapping (`compose.yaml`):** Service `next-frontend` (`node:25.6.0-slim`, `WORKDIR /home/node/app`, `USER node`) mounts `.:/home/node/app` and publishes `"3001:3000"`. Next.js listens on port `3000` inside the container and is reachable on the host at `http://localhost:3001`, avoiding collision with `nestjs-api` (`3000:3000`). Align backend `APP_URL` / CORS origins with `http://localhost:3001`.
+- **`.env*` Files, Load Order & Git Hygiene:** Next.js reads `.env*` directly from the mounted `/home/node/app` volume (`next-frontend/`, never duplicated under `environment:` or `env_file:` in `compose.yaml`, and never from `app/` or only the monorepo root) in precedence order: `process.env` → `.env.$(NODE_ENV).local` → `.env.local` (skipped when `NODE_ENV=test`) → `.env.$(NODE_ENV)` → `.env`. `next-frontend/.gitignore` ignores `.env*` — never commit real secrets or `.env*.local` files; when introducing required variables, document safe dev defaults in `next-frontend/.env.example` (whitelisted via `!.env.example` in `.gitignore`). Never set `NODE_ENV` manually during `next dev` or `next build`.
 
-- `app/` — App Router layouts/pages (`globals.css` owns all CSS variables and `@theme inline` tokens; `layout.tsx` loads `Inter` and `Geist_Mono` via `next/font/google`). Keep `layout.tsx` and `page.tsx` as **Server Components** exporting `Metadata`; add `"use client"` only on interactive leaf/feature components that need state, hooks, or event handlers.
-- `components/ui/` — Reusable design-system primitives (`Button`, `Card`, `TextField`, `FormLabel`, `BrandLogo`, `AuthFooter`, etc.).
-- `components/icons/` — Custom SVG icon React components (zero external icon libraries).
-- `components/<feature>/` — Domain compositions grouped by feature (e.g., `components/auth/login-form.tsx`).
-- `lib/utils.ts` — Custom `cn()` configured via `createCn` (`"cn/config"`).
-- `public/` — Static brand marks, spinners, illustrations, and raster images (`streamtube-logo.svg`, `button-spinner.svg`).
-- **Imports & Naming:** Always use `@/*` path aliases (never deep relative paths). Use `kebab-case` for files/folders (`text-field.tsx`) and **named `PascalCase` exports** for components and prop types (`export function TextField`, `export interface TextFieldProps`; default exports only in App Router `page.tsx`/`layout.tsx`).
+### Critical Environment Variables & Networking
 
-## 2. Design Tokens & Styling (`app/globals.css` & `lib/utils.ts`)
+- **Server-Only vs. Browser-Inlined (`NEXT_PUBLIC_*`):**
+  - Variables without `NEXT_PUBLIC_` are **server-only** (accessible exclusively in Server Components, Server Actions, Route Handlers, and `instrumentation.ts`). Never prefix secrets, signing keys, or internal tokens with `NEXT_PUBLIC_`.
+  - Browser-exposed variables (e.g., `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STORAGE_URL`) are inlined into client bundles at `next build` time and **must** use static property access (`process.env.NEXT_PUBLIC_API_URL` — never dynamic indexing `process.env[key]` or `const env = process.env`).
+- **Host/Browser vs. Container Networking:**
+  - **Browser requests (`NEXT_PUBLIC_*`):** Always execute in the user's host browser outside Docker's internal DNS. In local dev, `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_STORAGE_URL` **must** use `localhost` with the published host port (e.g., `http://localhost:3000` for `nestjs-api`) — **never** Docker Compose service names (`http://nestjs-api:3000`).
+  - **Server-side requests (`API_URL`):** Inside the `next-frontend` container, `localhost` (`127.0.0.1`) resolves **only to `next-frontend` itself** — never to `nestjs-api`. Today `next-frontend/compose.yaml` and `nestjs-project/compose.yaml` are **separate Compose stacks** (no shared Docker network yet), so server-side fetches from inside `next-frontend` cannot reach host `localhost:3000` or `nestjs-api:3000` until a shared Compose network (or `host.docker.internal`) is configured when the first server-side integration lands. Once attached to a shared network, use the Compose service name (`http://nestjs-api:3000`) for `API_URL` while `NEXT_PUBLIC_API_URL` remains `http://localhost:3000`.
+- **Runtime Reads under `cacheComponents: true` & Typed Config:** Server-only variables that vary per deployment environment must be read inside a dynamic request context (`await connection()` from `next/server`, `cookies()`, or `headers()`) so they are not frozen into the prerendered static App Shell. Centralize and validate `process.env` access in a dedicated module under `lib/` (e.g., `lib/config.ts`) instead of reading `process.env` directly in components.
+
+## Commands & Quality Gates
+
+**Strict rule:** run `npm`, `npx`, `node`, `tsc`, and `shadcn` commands **inside the `next-frontend` container** (not on the host) so Node version and environment match Docker/CI and bind-mount files keep consistent ownership. The single exception is `npm run api:types`, which reads `../nestjs-project/openapi.json` outside the container mount and therefore runs on the host.
+
+### Container commands (prefix with `docker compose -f next-frontend/compose.yaml exec -T next-frontend`)
+
+```bash
+npm run dev                        # Dev server on container :3000 -> host :3001 (background/daemon mode only when explicitly requested)
+npm run build                      # Production build
+npm run start                      # Production server after build (background/daemon mode only when explicitly requested)
+npm run typecheck                  # TypeScript check (tsc --noEmit) — MUST exit 0
+npm run lint                       # ESLint — MUST pass cleanly
+npx --no-install next typegen      # Generate .next/types (LayoutProps / PageProps) without a full build
+npx shadcn@latest add <component>  # Add a shadcn primitive — respects components.json
+```
+
+### Host-only commands
+
+```bash
+# Container lifecycle & verification (run from monorepo root)
+docker compose -f next-frontend/compose.yaml up -d
+docker compose -f next-frontend/compose.yaml ps
+docker compose -f next-frontend/compose.yaml logs next-frontend
+docker compose -f next-frontend/compose.yaml down
+curl -I http://localhost:3001      # Verify dev/prod server responds HTTP/1.1 200 OK (after starting it)
+
+# OpenAPI type generation (run from next-frontend/ — reads ../nestjs-project/openapi.json)
+npm run api:types
+```
+
+### Long-running Processes
+
+Commands that never exit (`npm run dev`, `npm run start`, and any future watch-mode test runner) must run in background/daemon mode — otherwise the agent blocks indefinitely waiting for the process to return. Only start `dev` or `start` when explicitly requested by the user, and validate with `curl -I http://localhost:3001` (expect `HTTP/1.1 200 OK`) after starting.
+
+### Definition of Done (Sequential Verification)
+
+Every change in `next-frontend/` must sequentially pass inside the `next-frontend` container (`docker compose -f next-frontend/compose.yaml exec -T next-frontend ...`):
+
+1. `npx --no-install next typegen` (required whenever App Router routes/layouts are added or `.next/` was cleaned) followed by `npm run typecheck` (`0` errors)
+2. `npm run lint` (`0` errors/warnings breaking ESLint flat config)
+3. `npm run build` (verifies RSC serialization, `cacheComponents` / PPR static shell prerendering, and Turbopack bundling)
+4. Affected and full test suites (`npm test` / `npm run test:e2e`) once a test runner is configured
+
+## Test Conventions & Placement
+
+- **Current Status:** No test runner (`vitest`, `jest`, `@testing-library/react`, `playwright`) is configured in `next-frontend/package.json` yet. Do **not** install a test framework ad hoc inside an unrelated feature task without an explicit architectural decision in `docs/decisions/`.
+- **Planned Layer Placement (when configured):**
+
+| Test Layer | File Suffix | Placement | When to Use |
+| --- | --- | --- | --- |
+| **Unit (Utilities & API)** | `*.test.ts` / `*.spec.ts` | Colocated in `lib/` | Pure helpers, validators, config parsers, typed API client & error mappers |
+| **Component / Feature** | `*.test.tsx` / `*.spec.tsx` | Colocated in `components/` | Interactive Client Components (`"use client"`), accessible roles/labels, keyboard focus, form validation |
+| **Browser E2E** | `*.e2e.ts` / `*.spec.ts` | Top-level `e2e/` (or `tests/`) | Full multi-route user journeys against the running stack |
+
+- Assert via accessible semantics (`role`, `label`, `aria-*`), load `.env*` outside the Next.js runtime with `@next/env` (`loadEnvConfig`, noting `.env.local` is skipped when `NODE_ENV=test`), and execute full test commands sequentially rather than concurrently when hitting shared backend containers.
+
+## Architecture, Project Structure & Layer Separation
+
+- **Stack:** Next.js App Router (RSC by default, Turbopack), React 19, TypeScript (`strict: true`), Tailwind CSS v4 (`@tailwindcss/turbopack`), `tw-animate-css`, `shadcn` (`radix-nova`), unified `radix-ui`, `class-variance-authority` (`cva`), `cn` (`cn/config`), and `openapi-typescript`. Check `package.json` for exact versions.
+- **Role in StreamTube (`docs/diagrams/software-arch.mermaid`):** First-party Next.js 16.5 web app calling `nestjs-project` over REST and streaming video/thumbnails from Object Storage (S3/MinIO). Anonymous users browse and watch freely; authenticated users upload/manage videos and use social features (likes, comments, subscriptions).
+- **Project Structure & Layer Boundaries:**
+  - `app/` — App Router layouts/pages (`globals.css` owns all CSS variables and `@theme inline` tokens; `layout.tsx` loads `Inter` and `Geist_Mono` via `next/font/google`). Keep `layout.tsx` and `page.tsx` as thin **Server Components** owning `Metadata`, route params, server data fetching, and `<Suspense>` boundaries — delegate interactive UI to `components/<feature>/` and add `"use client"` only on interactive leaf/feature components that need state, hooks, or event handlers.
+  - `components/ui/` — Reusable, domain-agnostic design-system primitives (`Button`, `Card`, `TextField`, `FormLabel`, `BrandLogo`, `AuthFooter`, etc.) with zero API calls or domain business logic.
+  - `components/icons/` — Custom SVG icon React components (zero external icon libraries).
+  - `components/<feature>/` — Domain UI compositions grouped by feature (e.g., `components/auth/login-form.tsx`). Place `"use client"` at the narrowest interactive leaf/form boundary and accept typed data/callback props (`LoginFormValues`, `LoginFormProps`) to keep UI decoupled from HTTP transport.
+  - `lib/` — Typed API contract & client helpers (`lib/api/schema.d.ts`), centralized config, and pure utilities (`lib/utils.ts` configures custom `cn()` via `createCn` from `"cn/config"`).
+  - `public/` — Static brand marks, spinners, illustrations, and raster images (`streamtube-logo.svg`, `button-spinner.svg`).
+- **Next.js 16.5 Runtime (`next.config.ts`):**
+  - **`cacheComponents: true` & `partialPrefetching: true`:** Enables Cache Components, Partial Prerendering (PPR), and Partial Prefetching (reusable per-route App Shells). Data fetching is **dynamic by default**; opt into caching explicitly via `"use cache"` (`cacheLife`, `cacheTag`). Keep the Node.js runtime — **never** export incompatible legacy route segment configs (`runtime`, `experimental_ppr`, `dynamic`, `fetchCache`, `revalidate`).
+  - **Navigation State Preservation (`<Activity>`):** With `cacheComponents: true`, Next.js keeps recently visited routes mounted in `<Activity mode="hidden">` during client navigation rather than unmounting them. Always clean up side effects in `useEffect` return functions and reset transient UI state (dialogs, menus, alerts) on navigation when needed.
+  - **Typed Route Props & Async Request APIs:** Use Next.js 16 globally generated route helpers (`LayoutProps<"/...">`, `PageProps<"/...">`) and always `await` `params`, `searchParams`, `cookies()`, and `headers()`.
+
+## Code, Naming & Accessibility Conventions
+
+- **Path Aliases, File Naming & Exports:** Always use `@/*` path aliases (never deep relative paths). Use `kebab-case` for files/folders (`text-field.tsx`, `public/` assets) and **named `PascalCase` exports** for components and prop types (`export function TextField`, `export interface TextFieldProps`; default exports only in App Router `page.tsx`/`layout.tsx`).
+- **React 19, Static Assets & Next.js Primitives:** Extend `ComponentPropsWithRef<Element>` directly (do **not** use `forwardRef`) and accept `className`. Store non-icon static assets (brand logos, spinners, illustrations, raster images) in `public/` (`kebab-case`) and render with `next/image` (`<Image>` with explicit intrinsic `width`/`height`; `priority` / `preload` only above the fold) and `next/link` (`<Link>`).
+- **Accessibility (a11y):** Pair inputs with `FormLabel` (`htmlFor` + `id`), expose errors with `aria-invalid` + `aria-describedby` + `role="alert"`, preserve visible keyboard focus (`focus-visible:outline-none` + `focus-visible:shadow-focus-ring` or `focus-visible:ring-[3px]`), and mark decorative graphics `alt=""` + `aria-hidden="true"`.
+
+## API & OpenAPI Contract Conventions
+
+- **Single Source of Truth (`lib/api/schema.d.ts`):** Consume `paths`, `operations`, and `components["schemas"]` generated offline from `../nestjs-project/openapi.json` — never handwrite duplicate DTO interfaces or edit `lib/api/schema.d.ts` manually.
+- **Cross-Subproject Contract Sync:** Whenever backend controllers or DTOs change, first regenerate `nestjs-project/openapi.json` inside the backend container (`docker compose -f nestjs-project/compose.yaml exec -T nestjs-api npm run openapi:generate`), then run `npm run api:types` from `next-frontend/` on the host (since `../nestjs-project/openapi.json` sits outside the container mount) to update `lib/api/schema.d.ts`.
+- **Standardized Error Handling:** Normalize backend standardized errors (`components["schemas"]["ErrorResponseDto"]`: `{ statusCode, error, message }`, with `UPPER_SNAKE_CASE` `error` codes and `string | string[]` `message`) in `lib/api/` and surface them via accessible alerts (`role="alert"`, `aria-invalid`).
+
+## Design System, Tokens & UI Primitives
+
+### Design Tokens & Styling (`app/globals.css` & `lib/utils.ts`)
 
 `app/globals.css` is the single source of truth (Tailwind v4 CSS-first — **no** `tailwind.config.*`, CSS Modules, or inline styles). Always read `app/globals.css` when mapping styles:
 
@@ -74,19 +167,17 @@ npm run lint        # ESLint — MUST pass cleanly
   - Elevation uses named tokens: `shadow-card`, `shadow-drawer-left`, `shadow-button-focus`, `shadow-showcase-card`, `shadow-focus-ring`.
 - **`cn()` Theme Sync:** **IMPORTANT:** Whenever adding a custom `@theme inline` token under `text`, `radius`, `spacing`, `shadow`, or `font-weight` in `app/globals.css`, register its suffix in `lib/utils.ts` (`createCn`) so conflicting classes merge properly.
 
-## 3. Components, Icons, Assets & Accessibility
+### UI Primitives & Custom SVG Icons
 
 - **Reuse First:** **IMPORTANT:** Inspect `components/ui/` and `components/icons/` before writing raw `<button>`, `<input>`, `<label>`, or `<svg>` markup. Follow `components/ui/button.tsx` as the canonical reference for multi-variant primitives (`cva`, `cn()`, `data-slot` / `data-variant` / `data-size`, and `Slot` from unified `"radix-ui"` — never `@radix-ui/react-*`).
 - **shadcn Primitive Alignment with Figma:** **IMPORTANT:** Whenever a `shadcn` primitive is installed and has a corresponding component in the StreamTube Figma design system, you MUST update the installed primitive in `components/ui/` to match the Figma specification (variants, sizes, interactive states, spacing, radii, composite typography, semantic tokens, and `components/icons/*` SVGs — removing any default Lucide imports or unaligned stock styles) before using it.
-- **React 19 & Accessibility:** Extend `ComponentPropsWithRef<Element>` directly (do **not** use `forwardRef`) and accept `className`. Pair inputs with `FormLabel` (`htmlFor` + `id`), expose errors with `aria-invalid` + `aria-describedby` + `role="alert"`, preserve visible keyboard focus (`focus-visible:outline-none` + `focus-visible:shadow-focus-ring` or `focus-visible:ring-[3px]`), and mark decorative graphics `alt=""` + `aria-hidden="true"`.
 - **Custom SVG Icons (`components/icons/`):** **IMPORTANT:** Do **NOT** install or import any external icon library. Author all UI icons as custom React components in `components/icons/<name>.tsx` (`ComponentPropsWithRef<"svg">`, preserving original `viewBox` and root `width`/`height`, defaulting `aria-hidden="true"`, and using `currentColor` for monochromatic fills/strokes so parent text colors and `Button`'s `[&_svg]` sizing selectors apply).
-- **Static Assets (`public/`):** Store non-icon assets (brand logos, spinners, illustrations, raster images) in `public/` (`kebab-case`) and render with `next/image` (`<Image>` with explicit intrinsic `width`/`height`; `priority` only above the fold) and `next/link` (`<Link>`).
 
-## 4. Figma MCP Integration
+## Figma MCP Integration
 
 - **Mandatory Skills:** Load `figma-design-to-code` **before** `get_design_context`, `figma-code-connect` for `.figma.ts` templates (parserless `figma.code` only — never `.figma.tsx`), and `figma-use` **before** `use_figma`. Pass `clientLanguages: "typescript"` and `clientFrameworks: "react"` where supported, and follow the loaded skill's session, screenshot, sparse-node, and asset verification workflow.
 - **StreamTube Adaptation Rules:**
   - Treat `get_design_context` output as a visual/structural reference — replace absolute positioning with Flex/Grid layout and map all colors, typography, spacing, radii, and shadows to `app/globals.css` tokens (`get_variable_defs` / `get_code_connect_map`).
   - Reuse `components/ui/*` primitives and `components/icons/*` icons. Create new UI icons from the exact Figma-exported SVG geometry in `components/icons/` (never hand-draw paths, override root SVG `width`/`height`, or add icon packages) and download non-icon static media to `public/` (leaving **no** temporary Figma URLs in committed code; if a local desktop MCP server returns `localhost` sources during prototyping, use them directly instead of placeholders).
-  - Verify 1:1 visual parity (including interactive states and dark-mode tokens) against the Figma screenshot, then pass `npm run typecheck` and `npm run lint`.
+  - Verify 1:1 visual parity (including interactive states and dark-mode tokens) against the Figma screenshot, then pass the full Definition of Done (`npx --no-install next typegen`, `npm run typecheck`, `npm run lint`, and `npm run build`).
 
