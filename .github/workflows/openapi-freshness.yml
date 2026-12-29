@@ -1,0 +1,56 @@
+name: OpenAPI Freshness
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - "nestjs-project/openapi.json"
+      - "next-frontend/lib/api/schema.d.ts"
+      - "next-frontend/package.json"
+      - "next-frontend/package-lock.json"
+      - "scripts/sync-openapi.sh"
+      - ".github/workflows/openapi-freshness.yml"
+  pull_request:
+    paths:
+      - "nestjs-project/openapi.json"
+      - "next-frontend/lib/api/schema.d.ts"
+      - "next-frontend/package.json"
+      - "next-frontend/package-lock.json"
+      - "scripts/sync-openapi.sh"
+      - ".github/workflows/openapi-freshness.yml"
+
+jobs:
+  openapi-freshness:
+    name: Verify OpenAPI schema.d.ts freshness
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "25.6.0"
+          cache: "npm"
+          cache-dependency-path: next-frontend/package-lock.json
+
+      - name: Install next-frontend dependencies
+        working-directory: next-frontend
+        run: npm ci
+
+      - name: Sync OpenAPI spec into next-frontend
+        run: bash scripts/sync-openapi.sh
+
+      - name: Regenerate TypeScript schema from openapi.json
+        working-directory: next-frontend
+        run: npm run api:check
+
+      - name: Fail on generated types drift
+        run: |
+          if ! git diff --exit-code next-frontend/lib/api/schema.d.ts; then
+            echo "::error::OpenAPI schema drift detected. Run: bash scripts/sync-openapi.sh && docker compose -f next-frontend/compose.yaml exec -T next-frontend npm run api:types — then commit next-frontend/lib/api/schema.d.ts."
+            exit 1
+          fi
