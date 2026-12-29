@@ -12,17 +12,16 @@ paths:
 description: "Test layer routing (*.spec vs *.integration-spec vs *.e2e-spec), file placement, and forbidden network/mocking patterns"
 ---
 
-# next-frontend — Testing Rules
+# next-frontend — Testing Implementation Rules
 
-These rules enforce test layer selection, file placement, container vs. host execution, and mock boundaries in `next-frontend/`. For detailed per-artifact recipes, load `.agents/skills/testing-guide-next-frontend/SKILL.md`; for MSW handler authoring, see `next-frontend-msw-mocks.md`.
+> Test layer selection, hyphenated suffixes (`*.spec.ts(x)`, `*.integration-spec.ts(x)`, `*.e2e-spec.ts`), directory placement, and CLI execution are pre-creation decisions covered in `next-frontend/AGENTS.md`. The rules below apply when authoring test files. For detailed per-artifact recipes, load `.agents/skills/testing-guide-next-frontend/SKILL.md`; for MSW handler authoring, see `next-frontend-msw-mocks.md`.
 
-## Suffix & Placement Contract
+## Authoring Rules by Layer
 
-Always use the hyphenated suffixes below (never `*.test.ts`, `*.integration.spec.ts`, or `*.e2e.spec.ts`):
-
-- **`*.spec.ts` / `*.spec.tsx` (Vitest — container):** pure unit tests with **zero external I/O**, placed in colocated `__tests__/` (`lib/**/__tests__/`, `hooks/__tests__/`, `components/**/__tests__/`).
-- **`*.integration-spec.ts` / `*.integration-spec.tsx` (Vitest + MSW — container):** BFF Route Handlers invoked directly as functions (`app/api/**/__tests__/*.integration-spec.ts`) or composed Client Component / synchronous page flows (`components/<feature>/__tests__/*.integration-spec.tsx`) with `msw/node` intercepting HTTP.
-- **`tests/*.e2e-spec.ts` (Playwright — host vs `http://localhost:3001`):** full browser journeys across running services, covering `async` RSCs, `<Suspense>` streaming, `"use cache"`, cookies, and multi-route navigation against a production build (`npm run build` + `npm run start`).
+- **Unit (`*.spec.ts(x)` in colocated `__tests__/`):** pure logic or isolated UI primitives with **zero external I/O**. Load `.env*` outside Next.js via `@next/env` (`loadEnvConfig`; `.env.local` is skipped automatically when `NODE_ENV=test`).
+- **Component & Page Integration (`*.integration-spec.tsx` in colocated `__tests__/`):** drive interactions with `@testing-library/user-event` and assert via accessible semantics (`getByRole`, `getByLabelText`, `aria-invalid`, `role="alert"`) — never internal component state. Vitest cannot render `async` RSCs or run the App Router navigation runtime (`onNavigate`, `useLinkStatus`): test synchronous pages/components and extracted presentational subcomponents in Vitest (mocking `next/navigation` explicitly), and cover `async` RSC streaming and navigation in Playwright.
+- **BFF Route Handler Integration (`app/api/**/__tests__/*.integration-spec.ts`):** invoke exported HTTP verb functions (`GET`, `POST`, `PATCH`, `DELETE`) directly with `Request` / `NextRequest` (plus `{ params: Promise.resolve({ ... }) }` for dynamic `RouteContext<"/...">`) and `msw/node` intercepting upstream calls. Add `// @vitest-environment node` at the top of the file if the global Vitest environment is `jsdom`.
+- **Browser E2E (`tests/*.e2e-spec.ts` via Playwright on host vs `http://localhost:3001`):** set `baseURL: "http://localhost:3001"` (`page.goto("/...")`) against a production build (`npm run build` + `npm run start`), covering `async` RSCs, `<Suspense>`, `"use cache"`, cookies, and multi-route navigation.
 
 ## Forbidden Patterns
 
@@ -31,4 +30,4 @@ Always use the hyphenated suffixes below (never `*.test.ts`, `*.integration.spec
 - **Never render `async` Server Components in Vitest** — extract pure helpers to `lib/` for unit tests and test `async` RSC pages in Playwright.
 - **Never mock owned UI primitives or configured libraries** (`components/ui/*`, `components/icons/*`, `cn()`, `cva`, `radix-ui`, `next/image`, `next/link`).
 - **Never assert Tailwind class strings (`toHaveClass("bg-primary")`)** — assert user-observable semantics (`getByRole`, `getByLabelText`, `aria-invalid`, `aria-describedby`, `role="alert"`, `disabled`).
-- **Account for `<Activity mode="hidden">` in Playwright:** under `cacheComponents: true`, prior routes remain mounted hidden in the DOM; use visibility-aware locators (`page.getByRole(...)` or `.filter({ visible: true })`) and `waitForURL`.
+- **Account for `<Activity mode="hidden">` in Playwright:** under `cacheComponents: true`, prior routes remain mounted hidden in the DOM; use visibility-aware locators (`page.getByRole(...)` or `.filter({ visible: true })`) and `waitForURL` before asserting shared landmarks.
