@@ -44,7 +44,7 @@ server.use(
 
 ## 4-Step BFF Route Handler Integration Pattern (`app/api/**/__tests__/*.integration-spec.ts`)
 
-1. **Import the HTTP method export directly** from the route module (`import { POST } from "@/app/api/auth/login/route"`).
+1. **Import the HTTP method export directly** from the route module (`import { POST } from "@/app/api/auth/login/route"`), adding `// @vitest-environment node` at the top of the test file if the global Vitest environment is `jsdom`.
 2. **Construct a `Request` or `NextRequest`** with URL, method, headers/cookies, and JSON body (plus `{ params: Promise.resolve({ ... }) }` when the route uses dynamic `RouteContext`).
 3. **Let `msw/node` intercept** the `nestClient` `fetch` call to `env.API_URL` using baseline `mocks/handlers.ts` or a per-test `server.use(nestHttp....)` override — never stub `globalThis.fetch` with `vi.fn()`.
 4. **Assert on the returned `Response` / `NextResponse`**: status code, `Set-Cookie` / headers, and parsed JSON body (`ApiError` on failure, contract alias on success).

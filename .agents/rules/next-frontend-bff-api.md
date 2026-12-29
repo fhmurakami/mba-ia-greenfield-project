@@ -58,7 +58,7 @@ export async function GET(_request: Request) {
 
 - Always `await` dynamic route `params` via Next.js 16.5 `RouteContext<"/api/...">` (`const { id } = await context.params;`).
 - Use `getPublicNestClient()` when no request cookies are read (including `"use cache"` RSC helpers — plain `"use cache"` cannot call `cookies()`), and `getAuthenticatedNestClient()` in Route Handlers, dynamic RSCs behind `<Suspense>`, Server Actions, or `"use cache: private"`.
-- Narrow `{ data, error, response }` via `if (error)` and preserve `ApiError` (`{ statusCode, error, message }`) status codes when proxying errors.
+- Narrow `{ data, error, response }` via `if (error)` and preserve standardized `ApiError` (`components["schemas"]["ErrorResponseDto"]`: `{ statusCode, error, message }`, with `UPPER_SNAKE_CASE` `error` codes and `string | string[]` `message`) status codes when proxying errors.
 
 ### Contract Aliases (`lib/api/contracts.ts`) & `BffPaths` (`lib/api/bff-schema.ts`)
 
