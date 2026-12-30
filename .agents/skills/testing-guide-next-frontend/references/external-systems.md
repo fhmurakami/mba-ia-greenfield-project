@@ -16,75 +16,75 @@
 
 ## MSW (`msw/node`) Architecture & Contract Typing
 
-Per `next-frontend/AGENTS.md`, shared MSW files live at the `next-frontend/` root and are typed directly against the OpenAPI-generated `lib/api/schema.d.ts` (never handwrite duplicate DTOs):
+Per `next-frontend/AGENTS.md` and `.agents/rules/next-frontend-msw-mocks.md`, shared MSW files live under `next-frontend/mocks/` and are schema-typed against `lib/api/schema.d.ts` and `BffPaths` via `openapi-msw` (never handwrite duplicate DTOs):
 
 ```
 next-frontend/
 ├── mocks/
-│   ├── handlers.ts   # Default handlers per NestJS endpoint, typed via lib/api/schema.d.ts
-│   └── server.ts     # setupServer(...handlers) — wired once in vitest.setup.ts
+│   ├── http.ts           # TEST_API_URL + nestHttp (paths) + bffHttp (BffPaths)
+│   ├── errors.ts         # buildApiError + buildServerErrorResponse + buildNetworkErrorResponse
+│   ├── fixtures/         # Stateless deterministic buildX(overrides?) per domain
+│   ├── handlers/         # Per-domain baseline handlers (health.ts, auth.ts, ...)
+│   ├── handlers.ts       # Barrel composing nestHandlers, bffHandlers, and handlers
+│   └── server.ts         # setupServer(...handlers) + start/reset/stopMswServer
 ├── vitest.config.mts
 └── vitest.setup.ts
 ```
 
-### `mocks/handlers.ts` (template)
+### `mocks/handlers/<domain>.ts` (pattern)
 
-Read the base URL from the same environment variable the code under test uses (`API_URL` for server-side BFF calls; `NEXT_PUBLIC_API_URL` for direct browser calls) so handlers never drift from runtime config:
+Use `nestHttp` (`baseUrl: TEST_API_URL`, reading `process.env.API_URL || "http://nestjs-api:3000"` without importing `@/lib/env` so `jsdom` suites never trip `t3-env`'s server-var guard) and `bffHttp` (`baseUrl: "/api"`):
 
 ```ts
-import { http, HttpResponse } from "msw";
-import type { components, operations } from "@/lib/api/schema";
+import { buildApiError } from "@/mocks/errors";
+import { buildAuthTokens } from "@/mocks/fixtures/auth";
+import { nestHttp } from "@/mocks/http";
 
-type ErrorResponseDto = components["schemas"]["ErrorResponseDto"];
-type LoginResponse =
-  operations["AuthController_login"]["responses"][200]["content"]["application/json"];
-
-export const TEST_API_URL = process.env.API_URL ?? "http://nestjs-api:3000";
-
-export const handlers = [
-  http.post(`${TEST_API_URL}/auth/login`, () => {
-    const payload: LoginResponse = {
-      accessToken: "test-access-token",
-    };
-    return HttpResponse.json(payload, { status: 200 });
-  }),
+export const authHandlers = [
+  nestHttp.post("/auth/login", ({ response }) =>
+    response(200).json(buildAuthTokens()),
+  ),
 ];
 
-export function buildApiError(
-  statusCode: number,
-  error: string,
-  message: string | string[],
-): ErrorResponseDto {
-  return { statusCode, error, message };
-}
+// Per-test error override via server.use(...):
+// nestHttp.post("/auth/login", ({ response }) =>
+//   response(401).json(buildApiError(401, "INVALID_CREDENTIALS", "Invalid email or password")),
+// )
 ```
 
-> **Note:** Adjust `operations[...]` operation IDs to match the exact keys generated in `lib/api/schema.d.ts` after running `npm run api:types`.
-
-### `mocks/server.ts` (template)
+### `mocks/server.ts`
 
 ```ts
 import { setupServer } from "msw/node";
 import { handlers } from "./handlers";
 
 export const server = setupServer(...handlers);
+export const MSW_LISTEN_OPTIONS = { onUnhandledRequest: "error" } as const;
+
+export const startMswServer = () => server.listen(MSW_LISTEN_OPTIONS);
+export const resetMswServer = () => server.resetHandlers();
+export const stopMswServer = () => server.close();
 ```
 
-### `vitest.setup.ts` (template)
+### `vitest.setup.ts`
 
-Wire `server` **once** globally with `onUnhandledRequest: "error"` and `@next/env` so `.env*` files load identically to Next.js (`.env.local` is automatically skipped when `NODE_ENV=test`):
+Wired **once** globally with `onUnhandledRequest: "error"`, React Testing Library `cleanup()`, `server-only` dual-env protection, and `@next/env` so `.env*` files load identically to Next.js (`.env.local` is automatically skipped when `NODE_ENV=test`):
 
 ```ts
 import "@testing-library/jest-dom/vitest";
 import { loadEnvConfig } from "@next/env";
+import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll } from "vitest";
-import { server } from "./mocks/server";
+import { resetMswServer, startMswServer, stopMswServer } from "@/mocks/server";
 
 loadEnvConfig(process.cwd());
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
-afterEach(() => server.resetHandlers());
-afterAll(() => server.close());
+beforeAll(() => startMswServer());
+afterEach(() => {
+  cleanup();
+  resetMswServer();
+});
+afterAll(() => stopMswServer());
 ```
 
 `onUnhandledRequest: "error"` is mandatory: any unmocked `fetch` fails the test immediately instead of leaking out to the network. Override default responses per test with `server.use(...)`; `afterEach(() => server.resetHandlers())` restores clean defaults automatically.

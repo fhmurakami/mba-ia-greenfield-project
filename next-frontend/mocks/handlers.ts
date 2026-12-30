@@ -1,10 +1,9 @@
 import type { HttpHandler } from "msw";
 
-import { nestHttp } from "@/mocks/http";
+import { authHandlers } from "@/mocks/handlers/auth";
+import { healthHandlers } from "@/mocks/handlers/health";
 
-export const nestHandlers: HttpHandler[] = [
-  nestHttp.get("/", ({ response }) => response(200).json("Hello World!")),
-];
+export const nestHandlers: HttpHandler[] = [...healthHandlers, ...authHandlers];
 
 export const bffHandlers: HttpHandler[] = [];
 

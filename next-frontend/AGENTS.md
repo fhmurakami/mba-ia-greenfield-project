@@ -105,17 +105,17 @@ Non-exiting commands (`npm run dev`, `npm run start`, `npm run test:watch`, `npm
 
 ### Definition of Done (Sequential Verification)
 
-Every change in `next-frontend/` must sequentially pass inside the container (steps 1–4) and on the host (step 5; steps 4–5 apply once test scripts exist):
+Every change in `next-frontend/` must sequentially pass inside the container (steps 1–4) and on the host (step 5, once Playwright E2E is wired):
 
 1. `npx --no-install next typegen` (when routes, layouts, or `route.ts` change, or `.next/` was cleaned) + `npm run typecheck` (`0` errors)
 2. `npm run lint` (`0` errors/warnings)
 3. `npm run build` (RSC serialization, `cacheComponents` / PPR static shells, Turbopack bundle)
 4. Affected and full Vitest unit & integration suites (`npm test`)
-5. Affected and full Playwright E2E suites (`npm run test:e2e` against `http://localhost:3001`)
+5. Affected and full Playwright E2E suites (`npm run test:e2e` against `http://localhost:3001`, once wired)
 
 ## Test Architecture, Conventions & Placement
 
-**Status (test-runner bootstrap pending):** Schema-driven MSW packages (`msw`, `openapi-msw`) and fixtures (`mocks/http.ts`, `mocks/handlers.ts`, `mocks/server.ts`) are installed and typechecked, while the test-runner tooling (`vitest`, `@testing-library/react`, `@testing-library/jest-dom`, `jsdom`, `@playwright/test`), configs (`vitest.config.mts`, `vitest.setup.ts`, `playwright.config.ts`), and `test*` scripts in `package.json` are **not wired yet** (running them fails today). Install and wire the runners only in the dedicated bootstrap task — until then, never install ad hoc or invent commands; flag the gap instead.
+**Status (Vitest + MSW wired; Playwright E2E pending):** Vitest (`vitest.config.mts` + `vitest.setup.ts`), React Testing Library, `jsdom`, `@next/env`, and schema-driven MSW (`msw/node` + `openapi-msw` under `mocks/`, with `onUnhandledRequest: "error"`) are installed and wired (`npm test`, `npm run test:watch`, `npm run test:cov` — see `docs/tasks/task-next-frontend-msw-foundation/`). `.agents/rules/next-frontend-msw-mocks.md` is the single source of truth for `mocks/` layout, fixture builders, and lifecycle conventions. Playwright (`@playwright/test`, `playwright.config.ts`, `npm run test:e2e`) is **not wired yet** and remains scoped to its dedicated E2E bootstrap task — never install Playwright ad hoc outside that task.
 
 Choose layer, suffix, and folder **before** creating tests:
 
@@ -126,7 +126,7 @@ Choose layer, suffix, and folder **before** creating tests:
 | **BFF Integration (Route Handlers)** | Vitest + `msw/node` (container) | `*.integration-spec.ts` | MSW only (no real network) | Colocated `__tests__/` (`app/api/**/__tests__/`) — direct calls to Route Handlers (`GET`, `POST`, `PATCH`, `DELETE`) |
 | **Browser E2E** | Playwright (host) | `*.e2e-spec.ts` | Real browser + running app | Root `tests/` — multi-route browser journeys, navigation, `async` RSC/`<Suspense>`, `<Activity>` on `http://localhost:3001` |
 
-- **Suffixes & Disjoint Configs:** Use hyphenated **`*.integration-spec.ts(x)`** and **`*.e2e-spec.ts`** (never dot-separated `*.integration.spec.*` / `*.e2e.spec.*`). Configure `vitest.config.mts` (`@vitejs/plugin-react` + `vite-tsconfig-paths`) to include `**/__tests__/**/*.?(integration-)spec.{ts,tsx}` and exclude `tests/**`; set `testDir: "./tests"` (`testMatch: /.*\.e2e-spec\.ts/`) in `playwright.config.ts`.
+- **Suffixes & Disjoint Configs:** Use hyphenated **`*.integration-spec.ts(x)`** and **`*.e2e-spec.ts`** (never dot-separated `*.integration.spec.*` / `*.e2e.spec.*`). Configure `vitest.config.mts` (`@vitejs/plugin-react` + `resolve.tsconfigPaths: true`) to include `**/__tests__/**/*.?(integration-)spec.{ts,tsx}` and exclude `tests/**`; set `testDir: "./tests"` (`testMatch: /.*\.e2e-spec\.ts/`) in `playwright.config.ts`.
 - **Network Isolation & Sequential Execution:** Vitest suites must **never** open real network connections (all HTTP is intercepted offline via `msw/node` in `mocks/`). Run `npm test` (container) and `npm run test:e2e` (host against `http://localhost:3001`) sequentially. File-level test and MSW authoring rules live in `.agents/rules/next-frontend-testing.md` and `.agents/rules/next-frontend-msw-mocks.md`.
 
 ## Architecture & Project Structure
@@ -139,7 +139,7 @@ Choose layer, suffix, and folder **before** creating tests:
   - `components/icons/` — Custom SVG icon React components (zero external icon libraries).
   - `components/<feature>/` — Feature UI compositions decoupled from HTTP transport.
   - `lib/` — OpenAPI & BFF contracts/clients (`lib/api/`), validated env config (`lib/env.ts`), and pure utilities (`lib/utils.ts`).
-  - `mocks/` — Schema-driven MSW fake API (`mocks/http.ts`, `mocks/handlers.ts`, `mocks/server.ts`) wired once in Vitest `setupFiles`.
+  - `mocks/` — Schema-driven MSW fake API (`msw/node` + `openapi-msw`, per `.agents/rules/next-frontend-msw-mocks.md`) wired once in `vitest.setup.ts`.
   - `public/` — Static brand marks, spinners, illustrations, and raster images.
   - `tests/` — Playwright E2E browser suites (`tests/*.e2e-spec.ts`) at `next-frontend/` root.
 - **Next.js 16.5 Runtime (`next.config.ts`):** `cacheComponents: true` (Cache Components, PPR, and `<Activity>` route state preservation; data fetching is dynamic by default with explicit `"use cache"` opt-in) and `partialPrefetching: true` on the Node.js runtime. Source-level TypeScript and Next.js coding rules live in `.agents/rules/next-frontend-code-quality.md`.

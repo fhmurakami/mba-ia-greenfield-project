@@ -53,13 +53,13 @@ Concrete failure modes and fixes for Next.js 16.5 (`cacheComponents: true`), Rea
 
 ## Vitest, Node 25 & Radix UI (`jsdom`)
 
-### 5. Node 25.6 + Vitest 5 / `jsdom` 31 `@types/node` peer mismatch
+### 5. Node 25.6 (`node:25.6.0-slim`) engine compatibility & `@types/node` alignment
 
-**Symptom:** Peer dependency or TypeScript global mismatch during test bootstrap in `Dockerfile.dev` (`FROM node:25.6.0-slim`) when `package.json` still pins `@types/node: "^20"`.
+**Symptom:** `EBADENGINE` warnings (`vitest@5` and `jsdom@31` declare `node: '^22.12.0 || ^24.0.0 || >=26.0.0'`, skipping odd-numbered Node 25) or `@types/node@^20` global drift inside `Dockerfile.dev` (`FROM node:25.6.0-slim`).
 
-**Cause:** Official Next.js 16.5 Vitest documentation notes that modern Vitest 5 + `jsdom` 31 require `@types/node@24` (or `@types/node@25` matching Node 25) instead of `create-next-app`'s default `@types/node@^20`.
+**Cause:** Vitest 5 and `jsdom` 31 exclude odd-numbered Node 25 in `engines.node`, and `create-next-app` scaffolds `@types/node@^20` by default.
 
-**Fix:** During the dedicated testing bootstrap task, upgrade `@types/node` to match the container Node runtime and configure `"test": "vitest run"` (never bare `"vitest"`, which hangs CI/agents in watch mode).
+**Fix:** While `Dockerfile.dev` runs `node:25.6.0-slim`, stay on the Node-25-compatible `vitest@^4` + `@vitest/coverage-v8@^4` + `@vitejs/plugin-react@^5` + `jsdom@^29` + `@testing-library/jest-dom@^7` line with `@types/node@^25`, pass `execArgv: ["--no-experimental-webstorage"]` in `vitest.config.mts` (silencing Node 25's pathless `globalThis.localStorage` warning while keeping `jsdom`'s `window.localStorage`), and configure `"test": "vitest run"`.
 
 ### 6. Radix UI pointer capture, `DOMRect`, and Portal timing in `jsdom`
 
