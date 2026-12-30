@@ -54,8 +54,12 @@ next-frontend/
 │       ├── utils.spec.ts
 │       └── config.spec.ts
 ├── mocks/
-│   ├── handlers.ts                             # Default MSW handlers typed via lib/api/schema.d.ts
-│   └── server.ts                               # setupServer(...handlers)
+│   ├── http.ts                                 # TEST_API_URL + nestHttp + bffHttp (openapi-msw)
+│   ├── errors.ts                               # buildApiError + fault-injection helpers
+│   ├── fixtures/                               # Stateless deterministic buildX(overrides?) per domain
+│   ├── handlers/                               # Per-domain baseline MSW handlers (health.ts, auth.ts, ...)
+│   ├── handlers.ts                             # Barrel composing nestHandlers + bffHandlers
+│   └── server.ts                               # setupServer(...handlers) + lifecycle helpers
 ├── tests/                                      # Playwright Browser E2E ONLY
 │   ├── auth.setup.ts                           # storageState authentication producer
 │   └── auth.e2e-spec.ts
@@ -91,17 +95,23 @@ Disjoint from Playwright (`tests/**` excluded):
 ```ts
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
-import tsconfigPaths from "vite-tsconfig-paths";
 
 export default defineConfig({
-  plugins: [tsconfigPaths(), react()],
+  plugins: [react()],
+  resolve: {
+    tsconfigPaths: true,
+  },
   test: {
     environment: "jsdom",
     globals: false,
     css: false,
+    passWithNoTests: true,
     setupFiles: ["./vitest.setup.ts"],
     include: ["**/__tests__/**/*.?(integration-)spec.{ts,tsx}"],
-    exclude: ["tests/**", "node_modules/**", ".next/**"],
+    exclude: ["tests/**", "node_modules/**", ".next/**", "coverage/**"],
+    coverage: {
+      provider: "v8",
+    },
   },
 });
 ```

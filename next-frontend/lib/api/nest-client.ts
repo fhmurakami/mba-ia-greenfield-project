@@ -40,6 +40,8 @@ export function createNestClient(init?: {
   return createClient<paths>({
     baseUrl: env.API_URL,
     headers: buildNestHeaders(init),
+    fetch: (input: Request, initOptions?: RequestInit) =>
+      globalThis.fetch(input, initOptions),
   });
 }
 

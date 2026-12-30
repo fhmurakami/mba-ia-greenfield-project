@@ -20,7 +20,7 @@ The contract aligns with `next-frontend/AGENTS.md`:
 - **Playwright** (on the host against `http://localhost:3001`) runs browser end-to-end suites (`tests/*.e2e-spec.ts`).
 - **MSW (`msw/node`)** is the single sanctioned HTTP fake in Vitest (`mocks/handlers.ts` + `mocks/server.ts`, typed against `lib/api/schema.d.ts`). **No** Vitest test may open a real network connection to `nestjs-api` or stub `globalThis.fetch` manually.
 
-> **Bootstrap status:** Vitest, Testing Library, `jsdom`, MSW, and Playwright packages/configs (`vitest.config.mts`, `playwright.config.ts`, `mocks/server.ts`, and `test*` scripts in `package.json`) are pending the dedicated bootstrap task. Never install ad hoc packages outside that task; apply the rules below as the binding contract for all tests.
+> **Bootstrap status:** Vitest (`vitest.config.mts` + `vitest.setup.ts`), Testing Library, `jsdom`, `@next/env`, and schema-driven MSW (`msw/node` + `openapi-msw` under `mocks/`, `npm test` / `npm run test:watch` / `npm run test:cov`) are **wired**. Playwright (`@playwright/test`, `playwright.config.ts`, `npm run test:e2e`) remains pending its dedicated E2E bootstrap task — never install Playwright ad hoc outside that task.
 
 ## 1. Testability Foundations
 
